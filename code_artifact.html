@@ -1,0 +1,2515 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>臺灣環島虛擬跑｜Virtual Island Run</title>
+
+  <!-- PWA 行動裝置主畫面支援設定 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="環島虛擬跑" />
+  <meta name="theme-color" content="#0f172a" />
+
+  <!-- 自動生成 iPhone 主畫面高解析度 App 圖示與 Web App Manifest -->
+  <script>
+    (function setupPwaAssets() {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        const grad = ctx.createLinearGradient(0, 0, 512, 512);
+        grad.addColorStop(0, '#10b981');
+        grad.addColorStop(1, '#065f46');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 512, 512);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 22;
+        ctx.beginPath();
+        ctx.arc(256, 240, 175, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.font = '200px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🏃', 256, 235);
+
+        ctx.font = 'bold 46px sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('環島虛擬跑', 256, 425);
+
+        const iconDataUrl = canvas.toDataURL('image/png');
+        const appleIcon = document.createElement('link');
+        appleIcon.rel = 'apple-touch-icon';
+        appleIcon.href = iconDataUrl;
+        document.head.appendChild(appleIcon);
+
+        const manifest = {
+          name: '臺灣環島虛擬跑',
+          short_name: '環島虛擬跑',
+          start_url: '.',
+          display: 'standalone',
+          background_color: '#0f172a',
+          theme_color: '#0f172a',
+          icons: [{ src: iconDataUrl, sizes: '512x512', type: 'image/png' }]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+        const manifestLink = document.createElement('link');
+        manifestLink.rel = 'manifest';
+        manifestLink.href = URL.createObjectURL(manifestBlob);
+        document.head.appendChild(manifestLink);
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- Google Fonts: Noto Sans TC & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet 地圖引擎 CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- Turf.js 地理空間運算庫 -->
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              400: '#34d399',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* 全局字體與禁止水平捲動 */
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 地圖容器充滿可用空間 */
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* 自訂捲軸樣式 */
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.05);
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.7);
+    }
+
+    /* 跑者光點脈衝動畫 */
+    @keyframes pulse-ring {
+      0% {
+        transform: scale(0.75);
+        opacity: 0.9;
+      }
+      70% {
+        transform: scale(2.1);
+        opacity: 0;
+      }
+      100% {
+        transform: scale(2.1);
+        opacity: 0;
+      }
+    }
+
+    .runner-pulse {
+      position: absolute;
+      inset: -8px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(16,185,129,0.65) 0%, rgba(16,185,129,0) 70%);
+      animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+      pointer-events: none;
+    }
+
+    /* 里程碑圖釘彈跳進場 */
+    @keyframes pin-drop {
+      0% {
+        transform: translateY(-20px) scale(0.6);
+        opacity: 0;
+      }
+      70% {
+        transform: translateY(3px) scale(1.08);
+        opacity: 1;
+      }
+      100% {
+        transform: translateY(0) scale(1);
+        opacity: 1;
+      }
+    }
+
+    .pin-animate {
+      animation: pin-drop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+
+    /* Leaflet Popup 客製化圓角卡片 */
+    .leaflet-popup-content-wrapper {
+      border-radius: 16px !important;
+      padding: 4px !important;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;
+      border: 1px solid rgba(226, 232, 240, 0.9);
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px !important;
+      font-family: 'Inter', 'Noto Sans TC', sans-serif !important;
+    }
+    .leaflet-popup-tip {
+      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1) !important;
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased select-none md:select-auto">
+
+  <!-- 主應用程式外框：桌機雙欄佈局 / 手機全螢幕地圖＋底部抽屜 -->
+  <div class="relative w-full h-screen flex flex-col lg:flex-row overflow-hidden bg-slate-900">
+
+    <!-- ==================== 左側 / 頂部控制與紀錄面板 ==================== -->
+    <aside id="sidePanel" class="order-2 lg:order-1 w-full lg:w-[430px] xl:w-[460px] h-[54vh] lg:h-full bg-white/95 backdrop-blur-xl border-t lg:border-t-0 lg:border-r border-slate-200/80 flex flex-col z-20 shadow-2xl transition-all duration-300">
+
+      <!-- 品牌標題列與快速功能 -->
+      <header class="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/25">
+            <!-- 跑者 SVG 圖示 -->
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <circle cx="15" cy="5" r="2" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 21l2-5 3 2v5M7 14l3-4 4 1 3-3M6 10l4-1" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-tight">
+              臺灣環島虛擬跑
+            </h1>
+            <p class="text-[11px] text-slate-500 font-medium">每一次配速，都化作環島海岸線的足跡</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <!-- 音效開關 -->
+          <button id="soundToggleBtn" type="button" title="切換動畫音效" class="p-2 rounded-xl text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition">
+            <svg id="soundOnIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" />
+            </svg>
+            <svg id="soundOffIcon" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+            </svg>
+          </button>
+
+          <!-- 快速開啟同步中心按鈕 -->
+          <button id="quickSyncHeaderBtn" type="button" title="同步健康與 Strava" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200/80 transition flex items-center gap-1">
+            <span>🔄</span>
+            <span>同步數據</span>
+          </button>
+
+          <!-- PWA 安裝教學按鈕 -->
+          <button id="pwaGuideBtn" type="button" title="加到手機主畫面" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition flex items-center gap-1">
+            <span>📲</span>
+            <span class="hidden sm:inline">安裝</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- 核心累積進度儀表卡 -->
+      <section class="px-4 sm:px-5 py-3.5 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white shrink-0">
+        <div class="flex items-center justify-between gap-3 mb-2.5">
+          <div>
+            <div class="flex items-center gap-1.5 text-emerald-300 text-xs font-semibold mb-0.5">
+              <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span id="currentLocationLabel" class="truncate max-w-[230px] sm:max-w-[270px]">計算位置中...</span>
+            </div>
+            <div class="flex items-baseline gap-1.5">
+              <span id="totalKmDisplay" class="text-2xl sm:text-3xl font-black tracking-tight text-white">0.0</span>
+              <span class="text-xs sm:text-sm text-slate-300 font-medium">/ <span id="routeTotalKmDisplay">1,115</span> km</span>
+            </div>
+          </div>
+
+          <!-- 環島完成率膠囊 -->
+          <div class="text-right shrink-0">
+            <div class="inline-flex items-center px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-bold">
+              完成 <span id="progressPercentDisplay" class="ml-1 text-sm text-white">0.0%</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-1">
+              共 <span id="totalRunsCount" class="text-slate-200 font-semibold">0</span> 次・剩餘 <span id="remainingKmDisplay" class="text-slate-200 font-semibold">1,115</span> km
+            </div>
+          </div>
+        </div>
+
+        <!-- 進度條 -->
+        <div class="w-full h-2.5 bg-slate-700/80 rounded-full overflow-hidden p-0.5">
+          <div id="progressBarFill" class="h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300 transition-all duration-500" style="width: 0%"></div>
+        </div>
+      </section>
+
+      <!-- 分頁導覽列 (記錄里程 / 同步數據 / 足跡列表 / 自訂路線) -->
+      <nav class="grid grid-cols-4 border-b border-slate-200 bg-slate-50/80 px-1.5 pt-1.5 shrink-0 text-[11px] sm:text-xs font-bold">
+        <button type="button" data-tab="add" class="tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-emerald-600 text-emerald-700 bg-white transition flex items-center justify-center gap-1">
+          <span>🏃</span>
+          <span>記錄</span>
+        </button>
+        <button type="button" data-tab="sync" class="tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition flex items-center justify-center gap-1 relative">
+          <span>🔄</span>
+          <span>同步 App</span>
+          <span id="syncStagingBadge" class="hidden px-1.5 py-0.2 text-[10px] rounded-full bg-orange-500 text-white">0</span>
+        </button>
+        <button type="button" data-tab="history" class="tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition flex items-center justify-center gap-1">
+          <span>📍</span>
+          <span>足跡</span>
+          <span id="historyBadge" class="px-1.5 py-0.2 text-[10px] rounded-full bg-slate-200 text-slate-700">0</span>
+        </button>
+        <button type="button" data-tab="route" class="tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition flex items-center justify-center gap-1">
+          <span>🗺️</span>
+          <span>路線</span>
+        </button>
+      </nav>
+
+      <!-- 分頁內容捲動區 -->
+      <div class="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-5 bg-white">
+
+        <!-- ==================== TAB 1: 新增跑步紀錄 ==================== -->
+        <div id="tab-add" class="tab-panel space-y-4">
+          <form id="addRunForm" class="space-y-3.5">
+            <div class="grid grid-cols-2 gap-3">
+              <!-- 跑步日期 -->
+              <div>
+                <label for="runDateInput" class="block text-xs font-bold text-slate-700 mb-1">跑步日期</label>
+                <input type="date" id="runDateInput" required class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm font-medium text-slate-800 outline-none transition" />
+              </div>
+
+              <!-- 本次公里數 -->
+              <div>
+                <label for="runKmInput" class="block text-xs font-bold text-slate-700 mb-1">本次距離 (km)</label>
+                <div class="relative">
+                  <input type="number" id="runKmInput" step="0.01" min="0.1" max="500" placeholder="例如 5.5" required class="w-full pl-3 pr-10 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm font-bold text-slate-900 outline-none transition" />
+                  <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">km</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 常用距離快速填入膠囊 -->
+            <div>
+              <div class="text-[11px] font-semibold text-slate-500 mb-1.5">快速選擇距離：</div>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-quick-km="3" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">3 km</button>
+                <button type="button" data-quick-km="5" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">5 km</button>
+                <button type="button" data-quick-km="8" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">8 km</button>
+                <button type="button" data-quick-km="10" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">10 km</button>
+                <button type="button" data-quick-km="21.1" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">半馬 21.1k</button>
+                <button type="button" data-quick-km="42.2" class="quick-km-btn px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-transparent text-xs font-bold text-slate-600 transition">全馬 42.2k</button>
+              </div>
+            </div>
+
+            <!-- 進階運動數據（運動時間、平均配速、卡路里、心率） -->
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-slate-700">📊 單次運動數據紀錄（選填，自動換算配速）</span>
+                <span id="autoPacePreview" class="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">配速：--'--"/km</span>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label for="runDurationMinInput" class="block text-[11px] font-bold text-slate-500 mb-1">時間 (分鐘)</label>
+                  <input type="number" id="runDurationMinInput" step="1" min="0" max="1440" placeholder="例如 32" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 text-xs font-bold text-slate-800 outline-none" />
+                </div>
+                <div>
+                  <label for="runDurationSecInput" class="block text-[11px] font-bold text-slate-500 mb-1">秒數</label>
+                  <input type="number" id="runDurationSecInput" step="1" min="0" max="59" placeholder="00" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 text-xs font-bold text-slate-800 outline-none" />
+                </div>
+                <div>
+                  <label for="runCaloriesInput" class="block text-[11px] font-bold text-slate-500 mb-1">卡路里 (kcal)</label>
+                  <input type="number" id="runCaloriesInput" step="1" min="0" max="9999" placeholder="320" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 text-xs font-bold text-slate-800 outline-none" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="runAvgHrInput" class="block text-[11px] font-bold text-slate-500 mb-1">平均心率 (bpm)</label>
+                  <input type="number" id="runAvgHrInput" step="1" min="40" max="230" placeholder="例如 152" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 text-xs font-bold text-slate-800 outline-none" />
+                </div>
+                <div>
+                  <label for="runNoteInput" class="block text-[11px] font-bold text-slate-500 mb-1">跑步心得 / 路線備註</label>
+                  <input type="text" id="runNoteInput" maxlength="60" placeholder="晨跑微風超舒服" class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 text-xs text-slate-800 outline-none" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 送出並播放推進動畫按鈕 -->
+            <button type="submit" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.99] text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 transition flex items-center justify-center gap-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              <span>累積里程並播放推進動畫</span>
+            </button>
+          </form>
+
+          <!-- 動畫控制快捷區 -->
+          <div class="pt-2 border-t border-slate-100">
+            <div class="text-xs font-bold text-slate-700 mb-2 flex items-center justify-between">
+              <span>🎬 地圖軌跡動畫重播</span>
+              <div class="flex items-center gap-1 text-[11px]">
+                <span class="text-slate-400">速度：</span>
+                <button type="button" data-speed="1" class="speed-btn px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">1x</button>
+                <button type="button" data-speed="2" class="speed-btn px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">2x</button>
+                <button type="button" data-speed="4" class="speed-btn px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">4x</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <button id="replayLastBtn" type="button" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition flex items-center justify-center gap-1.5">
+                <span>▶️</span>
+                <span>重播最新一段</span>
+              </button>
+              <button id="replayAllBtn" type="button" class="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-900 font-bold text-xs transition flex items-center justify-center gap-1.5">
+                <span>🎞️</span>
+                <span>環島全紀錄縮時</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 下一站預告小卡 -->
+          <div id="nextMilestoneCard" class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shrink-0 shadow-sm">
+              🚩
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="text-[11px] font-bold text-emerald-700">前方海岸地標預告</div>
+              <div id="nextLandmarkText" class="text-xs sm:text-sm font-extrabold text-slate-800 truncate">計算中...</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 2: 連結 iPhone 健康 / 健身 / Strava 同步中心 ==================== -->
+        <div id="tab-sync" class="tab-panel hidden space-y-4">
+          <!-- 來源平台切換按鈕 -->
+          <div>
+            <div class="text-xs font-extrabold text-slate-700 mb-2">1. 選擇要讀取跑步紀錄的 iPhone 程式：</div>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" data-sync-provider="apple_health" class="sync-provider-btn p-2.5 rounded-2xl border-2 border-rose-500 bg-rose-50/60 text-center transition">
+                <div class="text-xl mb-0.5">🍎</div>
+                <div class="text-xs font-extrabold text-slate-900">Apple 健康</div>
+                <div class="text-[10px] text-rose-600 font-bold">捷徑 / 匯出檔</div>
+              </button>
+              <button type="button" data-sync-provider="apple_fitness" class="sync-provider-btn p-2.5 rounded-2xl border border-slate-200 bg-white hover:border-lime-400 text-center transition">
+                <div class="text-xl mb-0.5">⌚</div>
+                <div class="text-xs font-extrabold text-slate-900">Apple 健身</div>
+                <div class="text-[10px] text-lime-700 font-bold">體能訓練紀錄</div>
+              </button>
+              <button type="button" data-sync-provider="strava" class="sync-provider-btn p-2.5 rounded-2xl border border-slate-200 bg-white hover:border-orange-400 text-center transition">
+                <div class="text-xl mb-0.5">🟠</div>
+                <div class="text-xs font-extrabold text-slate-900">Strava</div>
+                <div class="text-[10px] text-orange-600 font-bold">API 帳號直連</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- 來源 A & B：Apple 健康 / Apple 健身設定面板 -->
+          <div id="provider-panel-apple" class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <span id="appleProviderIcon">🍎</span>
+                  <span id="appleProviderTitle">連結 iPhone「健康」與「健身」體能訓練</span>
+                </h3>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                  因 iOS 隱私保護，網頁版可透過 <strong>iOS 捷徑</strong> 一鍵抓取您指定天數內的跑步紀錄（含距離、時間、心率、卡路里），或直接匯入健康匯出檔。
+                </p>
+              </div>
+            </div>
+
+            <!-- 動作按鈕群 -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button id="demoFetchAppleBtn" type="button" class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5">
+                <span>⚡</span>
+                <span>模擬讀取近期健康/健身紀錄</span>
+              </button>
+
+              <label for="healthFileImportInput" class="py-2.5 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>📂</span>
+                <span>匯入健康/健身檔 (.xml/.json/.gpx)</span>
+              </label>
+              <input type="file" id="healthFileImportInput" accept=".xml,.json,.csv,.gpx" multiple class="hidden" />
+            </div>
+
+            <!-- iOS 捷徑一鍵設定說明折疊區 -->
+            <details class="group bg-white rounded-xl border border-slate-200 p-2.5 text-xs">
+              <summary class="font-extrabold text-slate-800 cursor-pointer flex items-center justify-between list-none">
+                <span>🔗 如何設定 iPhone 捷徑自動傳送「健康/健身」數據？</span>
+                <span class="text-slate-400 group-open:rotate-180 transition">▼</span>
+              </summary>
+              <div class="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2 text-[11px] text-slate-600 leading-relaxed">
+                <p>1. 打開 iPhone 內建的 <strong>「捷徑 (Shortcuts)」App</strong> → 點右上角 <strong>「+」</strong> 新增捷徑。</p>
+                <p>2. 加入動作 <strong>「尋找體能訓練 (Find Workouts)」</strong> → 篩選「體能訓練類型 = 戶外跑步 / 室內跑步」，排序依「開始日期（最新在最前）」，限制 10 筆。</p>
+                <p>3. 加入 <strong>「重複每一個 (Repeat with Each)」</strong> 組合成 JSON 陣列，最後使用 <strong>「打開 URL」</strong> 帶入下方本網頁接收網址（支援網址參數 <code>?shortcut_sync=</code> 或直接貼上文字解析）：</p>
+                <div class="flex items-center gap-1.5">
+                  <input id="shortcutCallbackUrlInput" type="text" readonly class="flex-1 px-2 py-1.5 rounded-lg bg-slate-100 text-[10px] font-mono text-slate-700 border border-slate-200" />
+                  <button id="copyShortcutUrlBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold shrink-0">複製網址</button>
+                </div>
+                <!-- 手動貼上捷徑剪貼簿資料框 -->
+                <div class="pt-1">
+                  <label class="block font-bold text-slate-700 mb-1">或直接貼上捷徑複製的跑步數據（支援多行，例如：2026-12-01, 8.5, 46:20, 520）：</label>
+                  <div class="flex gap-1.5">
+                    <textarea id="pasteShortcutTextInput" rows="2" placeholder="2026-12-01, 8.5, 46:20, 520&#10;2026-12-02, 5.2, 28:10, 310" class="flex-1 p-2 rounded-lg border border-slate-200 text-[11px] font-mono outline-none focus:border-emerald-500"></textarea>
+                    <button id="parsePastedRunsBtn" type="button" class="px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shrink-0">解析列出</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- 來源 C：Strava API 直接連線面板 -->
+          <div id="provider-panel-strava" class="hidden p-3.5 rounded-2xl bg-orange-50/60 border border-orange-200/90 space-y-3">
+            <div>
+              <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                <span>🟠</span>
+                <span>Strava 帳號直接連線抓取跑步活動</span>
+              </h3>
+              <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                輸入您的 Strava API 資訊（僅儲存在本機手機瀏覽器），即可直接連線 Strava 列出所有跑步紀錄供您勾選。
+              </p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Strava Client ID</label>
+                <input id="stravaClientIdInput" type="text" placeholder="例如 123456" class="w-full px-2.5 py-2 rounded-xl border border-orange-200 bg-white text-xs font-mono outline-none focus:border-orange-500" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Client Secret</label>
+                <input id="stravaClientSecretInput" type="password" placeholder="貼上 Secret" class="w-full px-2.5 py-2 rounded-xl border border-orange-200 bg-white text-xs font-mono outline-none focus:border-orange-500" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-1">或直接貼上 Strava Access Token（快速讀取）</label>
+              <input id="stravaAccessTokenInput" type="password" placeholder="可從 Strava API 設定頁面複製 Your Access Token" class="w-full px-2.5 py-2 rounded-xl border border-orange-200 bg-white text-xs font-mono outline-none focus:border-orange-500" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button id="connectStravaBtn" type="button" class="py-2.5 px-3 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5">
+                <span>🔗</span>
+                <span>連線 Strava 抓取紀錄</span>
+              </button>
+              <button id="demoFetchStravaBtn" type="button" class="py-2.5 px-3 rounded-xl bg-white hover:bg-orange-100/70 border border-orange-300 text-orange-800 text-xs font-extrabold transition flex items-center justify-center gap-1.5">
+                <span>⚡</span>
+                <span>模擬 Strava 數據預覽</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 2. 可勾選的跑步數據暫存清單 (Staging Checklist) -->
+          <div class="border-t border-slate-200 pt-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <span>☑️</span>
+                <span>勾選要帶入環島的跑步數據</span>
+              </div>
+              <div class="flex items-center gap-2 text-[11px] font-bold">
+                <button id="selectAllStagedBtn" type="button" class="text-emerald-600 hover:underline">全選</button>
+                <span class="text-slate-300">|</span>
+                <button id="deselectAllStagedBtn" type="button" class="text-slate-500 hover:underline">全不選</button>
+              </div>
+            </div>
+
+            <!-- 暫存清單容器 -->
+            <div id="stagedWorkoutsContainer" class="space-y-2 max-h-[260px] overflow-y-auto custom-scrollbar pr-0.5">
+              <div class="text-center py-6 px-3 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60">
+                <div class="text-2xl mb-1">📲</div>
+                <div class="text-xs font-extrabold text-slate-700">尚未載入外部跑步數據</div>
+                <p class="text-[11px] text-slate-500 mt-1">請點擊上方「模擬讀取」或連線「Strava / 健康檔」，系統會在此列出所有跑步紀錄讓您自由勾選！</p>
+              </div>
+            </div>
+
+            <!-- 確認帶入已勾選數據按鈕 -->
+            <div id="stagedImportActionBar" class="hidden pt-1">
+              <button id="importCheckedRunsBtn" type="button" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-emerald-600/25 transition flex items-center justify-center gap-2">
+                <span>🚀</span>
+                <span id="importCheckedBtnLabel">帶入已勾選的 0 筆數據 (0.0 km)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 3: 每一次跑到哪裡（足跡列表與運動統計） ==================== -->
+        <div id="tab-history" class="tab-panel hidden space-y-3">
+          <!-- 累積運動健康數據總覽條 -->
+          <div class="grid grid-cols-3 gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-center">
+            <div>
+              <div class="text-[10px] font-bold text-slate-400">累積運動時間</div>
+              <div id="statTotalTime" class="text-xs sm:text-sm font-black text-slate-800 mt-0.5">0h 00m</div>
+            </div>
+            <div class="border-x border-slate-200">
+              <div class="text-[10px] font-bold text-slate-400">平均配速</div>
+              <div id="statAvgPace" class="text-xs sm:text-sm font-black text-emerald-600 mt-0.5">--'--"</div>
+            </div>
+            <div>
+              <div class="text-[10px] font-bold text-slate-400">累積消耗熱量</div>
+              <div id="statTotalCalories" class="text-xs sm:text-sm font-black text-orange-600 mt-0.5">0 kcal</div>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-500">點擊任一紀錄可飛往該次落點</span>
+            <button id="fitRouteBtn" type="button" class="text-xs font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+              <span>🔍</span>
+              <span>檢視全路線</span>
+            </button>
+          </div>
+
+          <!-- 足跡清單容器 -->
+          <div id="runHistoryList" class="space-y-2.5">
+            <!-- 由 JavaScript 動態渲染 -->
+          </div>
+        </div>
+
+        <!-- ==================== TAB 4: 自訂路線、起點與資料備份 ==================== -->
+        <div id="tab-route" class="tab-panel hidden space-y-4">
+          <!-- 內建精選地圖切換 -->
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-2">1. 選擇挑戰地圖路線</label>
+            <div class="space-y-2" id="presetRoutesContainer">
+              <button type="button" data-route-id="taiwan-coast" class="route-select-btn w-full text-left p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/50 transition">
+                <div class="flex items-center justify-between">
+                  <span class="font-extrabold text-sm text-slate-900">🇹🇼 臺灣徒步環島沿海大環線</span>
+                  <span class="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">預設主線</span>
+                </div>
+                <p class="text-xs text-slate-500 mt-1">沿著全臺濱海公路與海岸線順時針繞行一圈（約 1,115 km）</p>
+              </button>
+
+              <button type="button" data-route-id="yilan-northeast" class="route-select-btn w-full text-left p-3 rounded-xl border border-slate-200 hover:border-emerald-300 bg-white transition">
+                <div class="flex items-center justify-between">
+                  <span class="font-extrabold text-sm text-slate-900">🌊 宜蘭濱海＋東北角山海線</span>
+                  <span class="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">短期挑戰</span>
+                </div>
+                <p class="text-xs text-slate-500 mt-1">從蘇澳南方澳出發，經五結、頭城、福隆至基隆港（約 105 km）</p>
+              </button>
+
+              <button type="button" data-route-id="east-coast-11" class="route-select-btn w-full text-left p-3 rounded-xl border border-slate-200 hover:border-emerald-300 bg-white transition">
+                <div class="flex items-center justify-between">
+                  <span class="font-extrabold text-sm text-slate-900">☀️ 花東海岸台11線蔚藍縱走</span>
+                  <span class="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">經典路線</span>
+                </div>
+                <p class="text-xs text-slate-500 mt-1">從花蓮七星潭沿太平洋海岸一路跑到台東知本（約 178 km）</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- 自訂臺灣環島起跑點 -->
+          <div id="startCityWrapper" class="pt-2 border-t border-slate-100">
+            <label for="startCitySelect" class="block text-xs font-bold text-slate-700 mb-1.5">2. 設定環島起跑城市（順時針出發）</label>
+            <select id="startCitySelect" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-emerald-500">
+              <option value="0">📍 新北淡水・漁人碼頭 (0 km 經典起點)</option>
+              <option value="9">📍 基隆市・基隆港海洋廣場</option>
+              <option value="27">📍 宜蘭縣五結鄉・利澤簡海濱</option>
+              <option value="36">📍 花蓮縣新城鄉・七星潭</option>
+              <option value="58">📍 台東縣・台東海濱公園</option>
+              <option value="83">📍 高雄市・西子灣 / 旗津</option>
+              <option value="93">📍 台南市・安平觀夕平台</option>
+              <option value="110">📍 台中市清水區・高美濕地</option>
+              <option value="121">📍 新竹市・南寮漁港</option>
+            </select>
+          </div>
+
+          <!-- 匯入自訂 GPX / GeoJSON 地圖 -->
+          <div class="pt-2 border-t border-slate-100">
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">3. 匯入自己的地圖軌跡 (.gpx / .geojson)</label>
+            <label for="customRouteFileInput" class="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/40 text-slate-600 hover:text-emerald-700 text-xs font-bold cursor-pointer transition flex items-center justify-center gap-2">
+              <span>📂</span>
+              <span>上傳 GPX 或 GeoJSON 路線檔</span>
+            </label>
+            <input type="file" id="customRouteFileInput" accept=".gpx,.geojson,.json" class="hidden" />
+            <p class="text-[11px] text-slate-400 mt-1">支援 Strava、Garmin 或健行筆記匯出的 GPX 路線，上傳後自動將累積里程對應至新地圖。</p>
+          </div>
+
+          <!-- 紀錄備份與重置 -->
+          <div class="pt-2 border-t border-slate-100 space-y-2">
+            <div class="text-xs font-bold text-slate-700">4. 跑步紀錄檔管理</div>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="exportJsonBtn" type="button" class="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center justify-center gap-1.5">
+                <span>⬇️</span>
+                <span>匯出備份 (.json)</span>
+              </button>
+              <label for="importJsonInput" class="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>⬆️</span>
+                <span>匯入紀錄 (.json)</span>
+              </label>
+              <input type="file" id="importJsonInput" accept=".json" class="hidden" />
+            </div>
+            <button id="clearAllRunsBtn" type="button" class="w-full py-2 px-3 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition">
+              清空目前所有跑步紀錄（從 0 km 重新開始）
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+
+    <!-- ==================== 右側 / 上方互動地圖視區 ==================== -->
+    <main class="order-1 lg:order-2 relative flex-1 h-[46vh] lg:h-full w-full bg-slate-900">
+      <!-- Leaflet 地圖掛載點 -->
+      <div id="map"></div>
+
+      <!-- 地圖右上角控制列：底圖樣式切換 & 聚焦全覽 -->
+      <div class="absolute top-3 right-3 z-[500] flex flex-col sm:flex-row gap-2">
+        <div class="bg-white/95 backdrop-blur-md p-1 rounded-xl shadow-lg border border-slate-200/80 flex items-center gap-1 text-xs font-bold">
+          <button type="button" data-map-style="light" class="map-style-btn px-2.5 py-1.5 rounded-lg bg-slate-900 text-white transition">☀️ 日間</button>
+          <button type="button" data-map-style="dark" class="map-style-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">🌙 夜跑</button>
+          <button type="button" data-map-style="topo" class="map-style-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">⛰️ 地形</button>
+        </div>
+
+        <button id="centerRunnerBtn" type="button" title="定位到目前跑者位置" class="bg-white/95 backdrop-blur-md px-3 py-2 rounded-xl shadow-lg border border-slate-200/80 text-xs font-extrabold text-slate-800 hover:bg-emerald-50 hover:text-emerald-700 transition flex items-center justify-center gap-1.5">
+          <span>🎯</span>
+          <span class="hidden sm:inline">定位跑者</span>
+        </button>
+      </div>
+
+      <!-- 動畫播放中的浮動即時儀表板 (Telemetry HUD) -->
+      <div id="liveAnimationHud" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-[500] w-[92%] max-w-md bg-slate-900/95 backdrop-blur-xl text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-400/40">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div id="hudTitle" class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">🏃 正在推進環島軌跡...</div>
+            <div id="hudLocation" class="text-sm font-extrabold truncate mt-0.5">宜蘭縣頭城鎮・烏石港</div>
+          </div>
+          <div class="text-right shrink-0">
+            <div id="hudKm" class="text-xl font-black text-emerald-300 tabular-nums">0.0 km</div>
+            <div id="hudSubtext" class="text-[11px] text-slate-300">推進中</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 地圖圖例說明（桌機顯示） -->
+      <div class="hidden sm:flex absolute bottom-4 left-4 z-[500] bg-white/90 backdrop-blur-md px-3.5 py-2 rounded-xl shadow-md border border-slate-200/80 items-center gap-4 text-[11px] font-bold text-slate-600">
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+          <span>已跑完成路線</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-4 h-1.5 rounded-full bg-slate-400/60 border border-dashed border-slate-500 inline-block"></span>
+          <span>未完成目標路線</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-3 h-3 rounded-full bg-amber-500 text-white text-[8px] inline-flex items-center justify-center">1</span>
+          <span>單次跑步終點</span>
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+  <!-- ==================== 訊息提示 Toast ==================== -->
+  <div id="toastContainer" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1000] flex flex-col gap-2 pointer-events-none w-[90%] max-w-sm"></div>
+
+  <!-- ==================== 自訂確認視窗 Modal ==================== -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100">
+      <h3 id="confirmModalTitle" class="text-base font-extrabold text-slate-900">確認操作</h3>
+      <p id="confirmModalMessage" class="text-sm text-slate-600 mt-1.5 leading-relaxed">確定要執行此動作嗎？</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="confirmCancelBtn" type="button" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">取消</button>
+        <button id="confirmOkBtn" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition">確定執行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PWA 安裝教學 Modal ==================== -->
+  <div id="pwaModal" class="hidden fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-100">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
+          <span>📲</span>
+          <span>將「環島虛擬跑」加到手機桌面</span>
+        </h3>
+        <button id="closePwaModalBtn" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">✕</button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-600 leading-relaxed mb-4">
+        本工具採用 <strong>PWA 漸進式網頁技術</strong>，免去 App Store 繁瑣下載，直接加入手機主畫面即可全螢幕像原生 App 一樣運作：
+      </p>
+      <div class="space-y-3 text-xs sm:text-sm">
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+          <div class="font-extrabold text-slate-900 mb-1">🍎 iPhone / iPad (Safari 瀏覽器)</div>
+          <p class="text-slate-600">點擊畫面下方工具列的 <strong>「分享按鈕 (方框向上箭頭)」</strong> → 往下滑選擇 <strong>「加入主畫面」</strong> → 點擊右上角「新增」。</p>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+          <div class="font-extrabold text-slate-900 mb-1">🤖 Android 手機 (Chrome 瀏覽器)</div>
+          <p class="text-slate-600">點擊右上角 <strong>「⋮ 選單」</strong> → 選擇 <strong>「加到主畫面」</strong> 或 <strong>「安裝應用程式」</strong>。</p>
+        </div>
+      </div>
+      <button id="confirmPwaModalBtn" type="button" class="mt-5 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition">
+        我知道了，開始環島！
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== 核心應用程式邏輯 ==================== -->
+  <script>
+    /**
+     * 應用程式核心狀態管理 (支援 localStorage 持久化與多平台數據同步)
+     */
+    const STORAGE_KEY = 'taiwan_virtual_island_run_v2';
+
+    const DEFAULT_DEMO_RUNS = [
+      {
+        id: 'run-1',
+        source: 'apple_health',
+        date: '2026-11-18',
+        km: 14.5,
+        durationMin: 82.5,
+        pace: "5'41\"",
+        calories: 890,
+        avgHr: 151,
+        note: '環島第一跑！從淡水漁人碼頭出發沿北海岸前進'
+      },
+      {
+        id: 'run-2',
+        source: 'apple_fitness',
+        date: '2026-11-22',
+        km: 18.2,
+        durationMin: 101.0,
+        pace: "5'33\"",
+        calories: 1120,
+        avgHr: 154,
+        note: '經過石門白沙灣，海風超舒服'
+      },
+      {
+        id: 'run-3',
+        source: 'strava',
+        date: '2026-11-26',
+        km: 22.8,
+        durationMin: 124.0,
+        pace: "5'26\"",
+        calories: 1410,
+        avgHr: 158,
+        note: '繞過野柳抵達基隆港！'
+      },
+      {
+        id: 'run-4',
+        source: 'manual',
+        date: '2026-11-30',
+        km: 31.5,
+        durationMin: 185.0,
+        pace: "5'52\"",
+        calories: 1940,
+        avgHr: 148,
+        note: '週末長距離 LSD，沿東北角一路跑到福隆海水浴場'
+      }
+    ];
+
+    const state = {
+      routeId: 'taiwan-coast',
+      routeName: '臺灣徒步環島沿海大環線',
+      startNodeIndex: 0,
+      routeLine: null,        // Turf GeoJSON LineString
+      routeTotalKm: 0,        // 路線總長度 (km)
+      activeNodes: [],        // 當前路線的地標陣列
+      mapStyle: 'light',
+      playbackSpeed: 1,
+      isAnimating: false,
+      animationFrameId: null,
+      activeSyncProvider: 'apple_health',
+      stagedWorkouts: [],     // 從健康 / 健身 / Strava 抓回待勾選的跑步清單
+      stravaConfig: {
+        clientId: '',
+        clientSecret: '',
+        accessToken: ''
+      },
+      runs: [...DEFAULT_DEMO_RUNS]
+    };
+
+    // 從手機瀏覽器 localStorage 載入已保存的進度與數據
+    function loadPersistedState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved.runs)) state.runs = saved.runs;
+        if (saved.routeId) state.routeId = saved.routeId;
+        if (typeof saved.startNodeIndex === 'number') {
+          state.startNodeIndex = saved.startNodeIndex;
+          const sel = document.getElementById('startCitySelect');
+          if (sel) sel.value = String(saved.startNodeIndex);
+        }
+        if (Array.isArray(saved.customNodes)) state.customNodes = saved.customNodes;
+        if (saved.stravaConfig) {
+          state.stravaConfig = { ...state.stravaConfig, ...saved.stravaConfig };
+          document.getElementById('stravaClientIdInput').value = state.stravaConfig.clientId || '';
+          document.getElementById('stravaClientSecretInput').value = state.stravaConfig.clientSecret || '';
+          document.getElementById('stravaAccessTokenInput').value = state.stravaConfig.accessToken || '';
+        }
+      } catch (err) {
+        console.warn('讀取本機儲存紀錄略過:', err);
+      }
+    }
+
+    function savePersistedState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          routeId: state.routeId,
+          startNodeIndex: state.startNodeIndex,
+          customNodes: state.customNodes || null,
+          stravaConfig: state.stravaConfig,
+          runs: state.runs
+        }));
+      } catch (err) {
+        console.warn('寫入本機儲存空間略過:', err);
+      }
+    }
+
+    loadPersistedState();
+
+    // 初始化日期欄位為今天與捷徑回傳網址
+    document.getElementById('runDateInput').valueAsDate = new Date();
+    const basePageUrl = window.location.origin + window.location.pathname;
+    document.getElementById('shortcutCallbackUrlInput').value = `${basePageUrl}?shortcut_sync=`;
+
+    /**
+     * Web Audio API 輕量合成音效引擎 (免外部音檔)
+     */
+    const sfx = {
+      enabled: true,
+      ctx: null,
+      ensureCtx() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      },
+      playStepTick(progress = 0.5) {
+        if (!this.enabled) return;
+        try {
+          this.ensureCtx();
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(420 + progress * 220, now);
+          gain.gain.setValueAtTime(0.03, now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.065);
+        } catch (e) {}
+      },
+      playMilestoneChime() {
+        if (!this.enabled) return;
+        try {
+          this.ensureCtx();
+          if (!this.ctx) return;
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((freq, idx) => {
+            const now = this.ctx.currentTime + idx * 0.075;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.06, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.26);
+          });
+        } catch (e) {}
+      }
+    };
+
+    /**
+     * 臺灣順時針沿海環島地理節點資料庫 [經度, 緯度, 縣市鄉鎮, 代表地標]
+     */
+    const TAIWAN_COAST_NODES = [
+      // 北海岸起點（淡水 -> 三芝 -> 石門 -> 金山 -> 萬里 -> 基隆 -> 東北角）
+      [121.4135, 25.1825, '新北市淡水區', '淡水漁人碼頭'],
+      [121.4485, 25.2265, '新北市淡水區', '沙崙海灘・淡海新市鎮'],
+      [121.4765, 25.2585, '新北市三芝區', '淺水灣海濱公園'],
+      [121.5365, 25.2865, '新北市石門區', '白沙灣海水浴場'],
+      [121.5385, 25.2975, '新北市石門區', '富貴角燈塔 (台灣極北點)'],
+      [121.5685, 25.2915, '新北市石門區', '老梅綠石槽・石門洞'],
+      [121.6225, 25.2425, '新北市金山區', '跳石海岸・中角灣'],
+      [121.6485, 25.2245, '新北市金山區', '獅頭山公園・燭台雙嶼'],
+      [121.6895, 25.2055, '新北市萬里區', '野柳地質公園・女王頭'],
+      [121.7415, 25.1325, '基隆市中正區', '基隆港海洋廣場'],
+      [121.7685, 25.1565, '基隆市中正區', '正濱漁港色彩屋・和平島'],
+      [121.7985, 25.1415, '基隆市中正區', '潮境公園・八斗子車站'],
+      [121.8215, 25.1285, '新北市瑞芳區', '深澳象鼻岩・水湳洞陰陽海'],
+      [121.8625, 25.1185, '新北市瑞芳區', '南雅奇岩・鼻頭角步道'],
+      [121.9185, 25.0885, '新北市貢寮區', '龍洞灣海洋公園'],
+      [121.9465, 25.0215, '新北市貢寮區', '福隆海水浴場・舊草嶺隧道'],
+      [122.0010, 25.0080, '新北市貢寮區', '三貂角燈塔 (極東點)'],
+      [121.9485, 24.9785, '宜蘭縣頭城鎮', '石城服務區海岸'],
+      [121.9245, 24.9675, '宜蘭縣頭城鎮', '大里天公廟海岸'],
+      [121.9035, 24.9415, '宜蘭縣頭城鎮', '大溪漁港'],
+      [121.8785, 24.9095, '宜蘭縣頭城鎮', '北關海潮公園'],
+      [121.8425, 24.8765, '宜蘭縣頭城鎮', '外澳沙灘'],
+      [121.8365, 24.8675, '宜蘭縣頭城鎮', '烏石港衝浪街'],
+      // 宜蘭平原海岸
+      [121.8265, 24.8355, '宜蘭縣頭城鎮', '竹安河口濕地'],
+      [121.8215, 24.7825, '宜蘭縣壯圍鄉', '永鎮海濱公園'],
+      [121.8220, 24.7480, '宜蘭縣壯圍鄉', '壯圍沙丘生態園區'],
+      [121.8245, 24.7165, '宜蘭縣壯圍鄉', '蘭陽溪口賞鳥保護區'],
+      [121.8325, 24.6725, '宜蘭縣五結鄉', '利澤簡海濱・清水大閘門'],
+      [121.8490, 24.6420, '宜蘭縣蘇澳鎮', '頂寮生態公園'],
+      [121.8635, 24.6145, '宜蘭縣蘇澳鎮', '無尾港水鳥保護區'],
+      [121.8715, 24.5805, '宜蘭縣蘇澳鎮', '南方澳內埤海灘'],
+      // 蘇花海岸與花蓮
+      [121.8425, 24.4985, '宜蘭縣南澳鄉', '東澳粉鳥林漁港'],
+      [121.8155, 24.4485, '宜蘭縣南澳鄉', '南澳神秘海灘'],
+      [121.7785, 24.3855, '宜蘭縣南澳鄉', '觀音海岸自然保護區'],
+      [121.7515, 24.3055, '花蓮縣秀林鄉', '和平海濱公園'],
+      [121.6850, 24.2150, '花蓮縣秀林鄉', '和仁礫灘・清水斷崖'],
+      [121.6595, 24.1685, '花蓮縣秀林鄉', '崇德瑩農場海灘'],
+      [121.6385, 24.0885, '花蓮縣新城鄉', '新城老街海堤'],
+      [121.6295, 24.0285, '花蓮縣新城鄉', '七星潭風景區'],
+      [121.6225, 23.9825, '花蓮縣花蓮市', '北濱公園・太平洋公園'],
+      [121.6065, 23.9355, '花蓮縣吉安鄉', '花蓮溪口・化仁海堤'],
+      // 花東海岸台11線
+      [121.6015, 23.8825, '花蓮縣壽豐鄉', '鹽寮海濱公園'],
+      [121.5765, 23.7785, '花蓮縣壽豐鄉', '水璉牛山呼庭'],
+      [121.5545, 23.7155, '花蓮縣豐濱鄉', '芭崎瞭望台'],
+      [121.5475, 23.6985, '花蓮縣豐濱鄉', '磯崎海濱休憩區'],
+      [121.5385, 23.6525, '花蓮縣豐濱鄉', '新社海稻梯田'],
+      [121.5295, 23.6065, '花蓮縣豐濱鄉', '親不知子海上古道'],
+      [121.5115, 23.4865, '花蓮縣豐濱鄉', '石梯坪單面山'],
+      [121.4955, 23.4685, '花蓮縣豐濱鄉', '秀姑巒溪口・長虹橋'],
+      [121.4965, 23.4505, '花蓮縣豐濱鄉', '靜浦北回歸線界標'],
+      [121.4765, 23.3965, '台東縣長濱鄉', '八仙洞風景區'],
+      [121.4525, 23.3185, '台東縣長濱鄉', '金剛大道海岸'],
+      [121.4255, 23.2185, '台東縣成功鎮', '宜灣卡片教堂'],
+      [121.4045, 23.1785, '台東縣成功鎮', '石雨傘風景區'],
+      [121.4145, 23.1245, '台東縣成功鎮', '三仙台跨海步橋'],
+      [121.3805, 23.0985, '台東縣成功鎮', '成功新港漁港'],
+      [121.3280, 23.0150, '台東縣東河鄉', '東河橋・泰源幽谷口'],
+      [121.2925, 22.9525, '台東縣東河鄉', '金樽陸連島海灘'],
+      [121.2325, 22.8755, '台東縣東河鄉', '都蘭海角咖啡海岸'],
+      [121.1925, 22.8255, '台東縣卑南鄉', '杉原灣・富山護魚區'],
+      [121.1955, 22.7935, '台東縣台東市', '小野柳・富岡漁港'],
+      [121.1585, 22.7525, '台東縣台東市', '台東海濱公園・國際地標'],
+      // 南迴海岸線
+      [121.0745, 22.6885, '台東縣台東市', '知本溪口海濱'],
+      [121.0115, 22.6125, '台東縣太麻里鄉', '太麻里千禧曙光園區'],
+      [120.9675, 22.5325, '台東縣太麻里鄉', '金崙大橋・黑沙灘'],
+      [120.9615, 22.5075, '台東縣太麻里鄉', '多良海濱海岸'],
+      [120.9095, 22.3585, '台東縣大武鄉', '大武濱海公園'],
+      [120.8895, 22.2755, '台東縣達仁鄉', '南田石秘境海岸'],
+      // 恆春半島環海
+      [120.8885, 22.1955, '屏東縣牡丹鄉', '旭海大草原・阿朗壹南端'],
+      [120.8765, 22.1325, '屏東縣滿州鄉', '港仔九棚大沙漠'],
+      [120.8445, 21.9885, '屏東縣滿州鄉', '佳樂水風景區'],
+      [120.8435, 21.9545, '屏東縣滿州鄉', '風吹砂海岸'],
+      [120.8585, 21.8985, '屏東縣恆春鎮', '鵝鑾鼻燈塔・台灣最南點'],
+      [120.8245, 21.9335, '屏東縣恆春鎮', '船帆石海灘'],
+      [120.7960, 21.9450, '屏東縣恆春鎮', '墾丁大灣沙灘'],
+      [120.7645, 21.9585, '屏東縣恆春鎮', '南灣遊憩區'],
+      [120.7375, 21.9385, '屏東縣恆春鎮', '後壁湖・貓鼻頭'],
+      [120.7175, 21.9335, '屏東縣恆春鎮', '恆春白沙灣'],
+      [120.7035, 21.9955, '屏東縣恆春鎮', '萬里桐潛水海岸'],
+      [120.7125, 22.0925, '屏東縣車城鄉', '海口港・看海美術館'],
+      [120.6925, 22.1965, '屏東縣枋山鄉', '楓港海岸'],
+      // 屏東與高雄西海岸
+      [120.6545, 22.2655, '屏東縣枋山鄉', '枋山觀海咖啡海岸'],
+      [120.5915, 22.3655, '屏東縣枋寮鄉', '枋寮漁港情人橋'],
+      [120.5445, 22.4185, '屏東縣佳冬鄉', '塭豐海堤'],
+      [120.5065, 22.4355, '屏東縣林邊鄉', '崎峰濕地'],
+      [120.4435, 22.4635, '屏東縣東港鎮', '大鵬灣跨海大橋・鎮海公園'],
+      [120.4125, 22.4865, '高雄市林園區', '汕尾漁港・高屏溪口'],
+      [120.3425, 22.5265, '高雄市小港區', '鳳鼻頭海岸'],
+      [120.2665, 22.6145, '高雄市旗津區', '旗津海岸公園・旗后燈塔'],
+      [120.2635, 22.6255, '高雄市鼓山區', '西子灣・哈瑪星'],
+      [120.2655, 22.7125, '高雄市楠梓區', '援中港濕地公園'],
+      [120.2525, 22.7285, '高雄市梓官區', '蚵仔寮漁港'],
+      [120.2415, 22.7765, '高雄市彌陀區', '彌陀海岸光廊'],
+      [120.2115, 22.8225, '高雄市永安區', '永安濕地・烏林投'],
+      [120.1885, 22.8725, '高雄市茄萣區', '興達港情人碼頭'],
+      // 台南、嘉義與雲林海岸
+      [120.1755, 22.9365, '台南市南區', '黃金海岸船屋'],
+      [120.1455, 22.9925, '台南市安平區', '安平漁光島・觀夕平台'],
+      [120.1225, 23.0385, '台南市安南區', '四草大橋・台江國家公園'],
+      [120.0365, 23.1015, '台南市七股區', '國聖港燈塔 (台灣極西點)'],
+      [120.0885, 23.1485, '台南市七股區', '七股潟湖・鹽山'],
+      [120.0835, 23.2145, '台南市將軍區', '將軍漁港'],
+      [120.1065, 23.2595, '台南市北門區', '井仔腳瓦盤鹽田'],
+      [120.1465, 23.3785, '嘉義縣布袋鎮', '布袋高跟鞋教堂・漁港'],
+      [120.1385, 23.4515, '嘉義縣東石鄉', '東石漁人碼頭'],
+      [120.1255, 23.5045, '嘉義縣東石鄉', '鰲鼓濕地森林園區'],
+      [120.1535, 23.5585, '雲林縣口湖鄉', '成龍濕地'],
+      [120.1445, 23.6625, '雲林縣四湖鄉', '三條崙海水浴場'],
+      [120.1785, 23.7085, '雲林縣台西鄉', '台西海園觀光區'],
+      [120.2125, 23.8185, '雲林縣麥寮鄉', '濁水溪口生態園區'],
+      // 彰化與台中海岸
+      [120.2585, 23.8685, '彰化縣大城鄉', '大城西海岸濕地'],
+      [120.3215, 23.9685, '彰化縣芳苑鄉', '王功漁港・芳苑海空步道'],
+      [120.3885, 24.0655, '彰化縣鹿港鎮', '彰濱工業區・鹿港海岸'],
+      [120.4285, 24.1425, '彰化縣線西鄉', '肉粽角海灘'],
+      [120.4565, 24.1855, '彰化縣伸港鄉', '慶安水道・自然生態中心'],
+      [120.4855, 24.2055, '台中市龍井區', '麗水漁港'],
+      [120.5165, 24.2935, '台中市清水區', '梧棲觀光漁港'],
+      [120.5485, 24.3125, '台中市清水區', '高美濕地木棧道'],
+      [120.5765, 24.3725, '台中市大安區', '大安濱海樂園'],
+      // 苗栗、新竹與桃園海岸
+      [120.6385, 24.4425, '苗栗縣苑裡鎮', '出水海灘・心雕居'],
+      [120.6685, 24.4925, '苗栗縣通霄鎮', '新埔日落大道・通霄海水浴場'],
+      [120.7065, 24.5715, '苗栗縣通霄鎮', '白沙屯拱天宮海岸'],
+      [120.7315, 24.6025, '苗栗縣後龍鎮', '半天寮好望角'],
+      [120.7685, 24.6525, '苗栗縣後龍鎮', '外埔漁港'],
+      [120.8585, 24.6965, '苗栗縣竹南鎮', '龍鳳漁港・崎頂子母隧道'],
+      [120.9125, 24.7765, '新竹市香山區', '香山濕地賞蟹步道'],
+      [120.9225, 24.8495, '新竹市北區', '南寮漁港・魚鱗天梯'],
+      [120.9465, 24.8825, '新竹縣竹北市', '新月沙灣'],
+      [120.9715, 24.9125, '新竹縣新豐鄉', '紅樹林生態保護區'],
+      [121.0145, 24.9865, '桃園市新屋區', '永安漁港・海螺文化體驗園區'],
+      [121.0765, 25.0435, '桃園市觀音區', '白沙岬燈塔'],
+      [121.1165, 25.0685, '桃園市觀音區', '草漯沙丘地質公園'],
+      [121.2425, 25.1185, '桃園市大園區', '竹圍漁港'],
+      // 回到新北八里與淡水終點
+      [121.3065, 25.1265, '新北市林口區', '林口西濱・水牛坑'],
+      [121.4045, 25.1625, '新北市八里區', '十三行文化公園・挖子尾'],
+      [121.4565, 25.1265, '新北市八里區', '八里左岸・關渡大橋'],
+      [121.4415, 25.1685, '新北市淡水區', '淡水金色水岸老街'],
+      [121.4135, 25.1825, '新北市淡水區', '淡水漁人碼頭 (環島圓滿達成!)']
+    ];
+
+    /**
+     * 初始化 Leaflet 地圖與圖層
+     */
+    const TILE_LAYERS = {
+      light: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        maxZoom: 18
+      }),
+      dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        maxZoom: 18
+      }),
+      topo: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '&copy; Esri',
+        maxZoom: 18
+      })
+    };
+
+    const map = L.map('map', {
+      center: [23.75, 120.95],
+      zoom: 7,
+      zoomControl: false
+    });
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    let currentTileLayer = TILE_LAYERS.light.addTo(map);
+
+    // 路線與標記圖層群組
+    let baseRouteLayer = null;       // 底層未完成灰色目標線
+    let completedRouteLayer = null;  // 上層已完成亮綠色軌跡
+    let milestoneMarkersGroup = L.layerGroup().addTo(map);
+    let runnerMarker = null;         // 目前跑者光點標記
+
+    /**
+     * 根據選擇的路線與起跑城市，建立 Turf GeoJSON LineString
+     */
+    function buildActiveRoute() {
+      let nodes = [];
+
+      if (state.routeId === 'taiwan-coast') {
+        state.routeName = '臺灣徒步環島沿海大環線';
+        const ring = TAIWAN_COAST_NODES.slice(0, -1);
+        const offset = state.startNodeIndex % ring.length;
+        const rotated = [...ring.slice(offset), ...ring.slice(0, offset)];
+        rotated.push([...rotated[0]]);
+        nodes = rotated;
+      } else if (state.routeId === 'yilan-northeast') {
+        state.routeName = '宜蘭濱海＋東北角山海線';
+        nodes = TAIWAN_COAST_NODES.slice(12, 37).reverse();
+      } else if (state.routeId === 'east-coast-11') {
+        state.routeName = '花東海岸台11線蔚藍縱走';
+        nodes = TAIWAN_COAST_NODES.slice(44, 69);
+      } else if (state.routeId === 'custom' && state.customNodes && state.customNodes.length >= 2) {
+        nodes = state.customNodes;
+      }
+
+      state.activeNodes = nodes;
+      const coords = nodes.map(n => [n[0], n[1]]);
+      state.routeLine = turf.lineString(coords);
+      state.routeTotalKm = turf.length(state.routeLine, { units: 'kilometers' });
+    }
+
+    /**
+     * 地理運算輔助函式：輸入累積公里數，取得精準座標與臺灣鄉鎮地標
+     */
+    function getLocationAtKm(km) {
+      if (!state.routeLine) return null;
+      const clampedKm = Math.max(0, Math.min(km, state.routeTotalKm));
+      const pt = turf.along(state.routeLine, clampedKm, { units: 'kilometers' });
+      const [lng, lat] = pt.geometry.coordinates;
+
+      let bestNode = null;
+      let minDist = Infinity;
+
+      const searchPool = state.routeId === 'custom' ? TAIWAN_COAST_NODES : state.activeNodes;
+      for (const node of searchPool) {
+        if (!node[2]) continue;
+        const d = turf.distance([lng, lat], [node[0], node[1]], { units: 'kilometers' });
+        if (d < minDist) {
+          minDist = d;
+          bestNode = node;
+        }
+      }
+
+      if (bestNode && minDist <= 25) {
+        const suffix = minDist > 2.5 ? '附近' : '';
+        return {
+          lat,
+          lng,
+          countyTown: bestNode[2],
+          landmark: bestNode[3] + suffix,
+          fullTitle: `${bestNode[2]}・${bestNode[3]}${suffix}`
+        };
+      }
+
+      return {
+        lat,
+        lng,
+        countyTown: '自訂路線軌跡',
+        landmark: `${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E`,
+        fullTitle: `自訂路線 (${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E)`
+      };
+    }
+
+    /**
+     * 安全擷取路線區段 (StartKm -> EndKm) 轉為 Leaflet [lat, lng] 陣列
+     */
+    function getSliceLatLngs(startKm, endKm) {
+      if (!state.routeLine || endKm <= startKm) return [];
+      const s = Math.max(0, Math.min(startKm, state.routeTotalKm));
+      const e = Math.max(0, Math.min(endKm, state.routeTotalKm));
+      if (e - s < 0.005) {
+        const p1 = turf.along(state.routeLine, s, { units: 'kilometers' }).geometry.coordinates;
+        const p2 = turf.along(state.routeLine, e, { units: 'kilometers' }).geometry.coordinates;
+        return [[p1[1], p1[0]], [p2[1], p2[0]]];
+      }
+      try {
+        const sliced = turf.lineSliceAlong(state.routeLine, s, e, { units: 'kilometers' });
+        return sliced.geometry.coordinates.map(c => [c[1], c[0]]);
+      } catch (err) {
+        const p1 = turf.along(state.routeLine, s, { units: 'kilometers' }).geometry.coordinates;
+        const p2 = turf.along(state.routeLine, e, { units: 'kilometers' }).geometry.coordinates;
+        return [[p1[1], p1[0]], [p2[1], p2[0]]];
+      }
+    }
+
+    /**
+     * 計算所有跑步紀錄的累積里程與座標詳情
+     */
+    function computeEnrichedRuns() {
+      let cumulative = 0;
+      return state.runs.map((run, index) => {
+        const startKm = cumulative;
+        cumulative = Number((cumulative + run.km).toFixed(2));
+        const endKm = cumulative;
+        const loc = getLocationAtKm(endKm);
+        const percent = state.routeTotalKm > 0
+          ? Math.min(100, (endKm / state.routeTotalKm) * 100)
+          : 0;
+
+        return {
+          ...run,
+          index: index + 1,
+          startKm,
+          endKm,
+          percent,
+          location: loc
+        };
+      });
+    }
+
+    /**
+     * 渲染地圖上的底線、已完成軌跡、里程碑圖釘與目前跑者光點
+     */
+    function renderMapState(overrideKm = null, skipFitBounds = false) {
+      const enriched = computeEnrichedRuns();
+      const totalKm = overrideKm !== null
+        ? overrideKm
+        : (enriched.length > 0 ? enriched[enriched.length - 1].endKm : 0);
+
+      if (baseRouteLayer) map.removeLayer(baseRouteLayer);
+      if (completedRouteLayer) map.removeLayer(completedRouteLayer);
+      milestoneMarkersGroup.clearLayers();
+
+      const fullLatLngs = state.routeLine.geometry.coordinates.map(c => [c[1], c[0]]);
+      baseRouteLayer = L.polyline(fullLatLngs, {
+        color: state.mapStyle === 'dark' ? '#64748b' : '#94a3b8',
+        weight: 5,
+        opacity: 0.45,
+        dashArray: '8, 8',
+        lineCap: 'round'
+      }).addTo(map);
+
+      const completedLatLngs = getSliceLatLngs(0, totalKm);
+      completedRouteLayer = L.polyline(completedLatLngs, {
+        color: '#10b981',
+        weight: 6,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(map);
+
+      const startLoc = getLocationAtKm(0);
+      if (startLoc) {
+        const startIcon = L.divIcon({
+          className: 'custom-start-pin',
+          html: `<div class="w-7 h-7 rounded-full bg-slate-900 text-white border-2 border-white shadow-md flex items-center justify-center text-xs font-black">起</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+        L.marker([startLoc.lat, startLoc.lng], { icon: startIcon })
+          .bindPopup(`<div class="text-xs"><div class="font-extrabold text-slate-900">🚩 挑戰起跑點</div><div class="text-slate-600 mt-0.5">${startLoc.fullTitle}</div></div>`)
+          .addTo(milestoneMarkersGroup);
+      }
+
+      enriched.forEach((item) => {
+        if (overrideKm !== null && item.endKm > overrideKm) return;
+        const isLast = item.index === enriched.length && overrideKm === null;
+        const pinHtml = `
+          <div class="pin-animate w-7 h-7 rounded-full ${isLast ? 'bg-emerald-600 ring-4 ring-emerald-400/40' : 'bg-amber-500'} text-white border-2 border-white shadow-lg flex items-center justify-center text-[11px] font-black cursor-pointer hover:scale-110 transition">
+            ${item.index}
+          </div>
+        `;
+        const pinIcon = L.divIcon({
+          className: 'custom-milestone-pin',
+          html: pinHtml,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+
+        const popupHtml = `
+          <div class="min-w-[205px] max-w-[245px]">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 mb-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">第 ${item.index} 次跑步</span>
+              ${getSourceBadgeHtml(item.source)}
+            </div>
+            <div class="text-xs font-extrabold text-slate-900 leading-snug">📍 ${item.location.fullTitle}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">📅 ${item.date}</div>
+            <div class="mt-1.5 grid grid-cols-2 gap-1 text-[11px] bg-slate-50 px-2 py-1.5 rounded-lg">
+              <div>本次 <strong class="text-emerald-600">+${item.km} km</strong></div>
+              <div>累積 <strong class="text-slate-800">${item.endKm} km</strong></div>
+              ${item.durationMin ? `<div>時間 <strong class="text-slate-700">${formatDurationMin(item.durationMin)}</strong></div>` : ''}
+              ${item.pace ? `<div>配速 <strong class="text-slate-700">${item.pace}/km</strong></div>` : ''}
+              ${item.calories ? `<div>熱量 <strong class="text-orange-600">${item.calories} kcal</strong></div>` : ''}
+              ${item.avgHr ? `<div>心率 <strong class="text-rose-600">${item.avgHr} bpm</strong></div>` : ''}
+            </div>
+            ${item.note ? `<div class="mt-1.5 text-[11px] text-slate-600 italic">「${escapeHtml(item.note)}」</div>` : ''}
+          </div>
+        `;
+
+        const marker = L.marker([item.location.lat, item.location.lng], { icon: pinIcon })
+          .bindPopup(popupHtml)
+          .addTo(milestoneMarkersGroup);
+
+        item._marker = marker;
+      });
+
+      const currentLoc = getLocationAtKm(totalKm);
+      if (currentLoc) {
+        const runnerIcon = L.divIcon({
+          className: 'custom-runner-beacon',
+          html: `
+            <div class="relative w-9 h-9 flex items-center justify-center">
+              <div class="runner-pulse"></div>
+              <div class="relative w-8 h-8 rounded-full bg-emerald-500 border-2 border-white shadow-xl flex items-center justify-center text-white text-sm">
+                🏃
+              </div>
+            </div>
+          `,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18]
+        });
+
+        if (!runnerMarker) {
+          runnerMarker = L.marker([currentLoc.lat, currentLoc.lng], {
+            icon: runnerIcon,
+            zIndexOffset: 1000
+          }).addTo(map);
+        } else {
+          runnerMarker.setLatLng([currentLoc.lat, currentLoc.lng]);
+          runnerMarker.setIcon(runnerIcon);
+        }
+      }
+
+      if (!skipFitBounds && baseRouteLayer) {
+        map.fitBounds(baseRouteLayer.getBounds(), { padding: [36, 36] });
+      }
+
+      return enriched;
+    }
+
+    /**
+     * 更新左側儀表板與足跡時間軸 UI
+     */
+    function formatDurationMin(totalMin) {
+      if (!totalMin || totalMin <= 0) return '';
+      const mins = Math.floor(totalMin);
+      const secs = Math.round((totalMin - mins) * 60);
+      if (mins >= 60) {
+        const hrs = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        return `${hrs}h ${String(remMins).padStart(2, '0')}m`;
+      }
+      return `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+
+    function calculatePaceString(km, durationMin) {
+      if (!km || km <= 0 || !durationMin || durationMin <= 0) return '';
+      const paceDecimal = durationMin / km;
+      const pMin = Math.floor(paceDecimal);
+      const pSec = Math.round((paceDecimal - pMin) * 60);
+      if (pSec === 60) return `${pMin + 1}'00"`;
+      return `${pMin}'${String(pSec).padStart(2, '0')}"`;
+    }
+
+    function getSourceBadgeHtml(source) {
+      const map = {
+        apple_health: `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200/70 text-[10px] font-extrabold">🍎 健康</span>`,
+        apple_fitness: `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-lime-50 text-lime-700 border border-lime-200/70 text-[10px] font-extrabold">⌚ 健身</span>`,
+        strava: `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200/70 text-[10px] font-extrabold">🟠 Strava</span>`,
+        manual: `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">✍️ 手動</span>`
+      };
+      return map[source] || map.manual;
+    }
+
+    function updateUI(skipFitBounds = true) {
+      savePersistedState();
+      const enriched = renderMapState(null, skipFitBounds);
+      const totalKm = enriched.length > 0 ? enriched[enriched.length - 1].endKm : 0;
+      const currentLoc = getLocationAtKm(totalKm);
+      const percent = state.routeTotalKm > 0 ? Math.min(100, (totalKm / state.routeTotalKm) * 100) : 0;
+      const remaining = Math.max(0, state.routeTotalKm - totalKm);
+
+      document.getElementById('totalKmDisplay').textContent = totalKm.toFixed(1);
+      document.getElementById('routeTotalKmDisplay').textContent = Math.round(state.routeTotalKm).toLocaleString();
+      document.getElementById('progressPercentDisplay').textContent = `${percent.toFixed(1)}%`;
+      document.getElementById('totalRunsCount').textContent = enriched.length;
+      document.getElementById('remainingKmDisplay').textContent = remaining.toFixed(1);
+      document.getElementById('progressBarFill').style.width = `${percent}%`;
+      document.getElementById('historyBadge').textContent = enriched.length;
+
+      const totalMins = enriched.reduce((sum, r) => sum + (Number(r.durationMin) || 0), 0);
+      const totalCals = enriched.reduce((sum, r) => sum + (Number(r.calories) || 0), 0);
+      const timedRuns = enriched.filter(r => r.durationMin > 0 && r.km > 0);
+      const timedKm = timedRuns.reduce((sum, r) => sum + r.km, 0);
+      const timedMin = timedRuns.reduce((sum, r) => sum + r.durationMin, 0);
+
+      document.getElementById('statTotalTime').textContent = totalMins > 0 ? formatDurationMin(totalMins) : '0h 00m';
+      document.getElementById('statAvgPace').textContent = timedKm > 0 ? `${calculatePaceString(timedKm, timedMin)}/km` : `--'--"`;
+      document.getElementById('statTotalCalories').textContent = `${Math.round(totalCals).toLocaleString()} kcal`;
+
+      if (currentLoc) {
+        document.getElementById('currentLocationLabel').textContent =
+          totalKm >= state.routeTotalKm
+            ? `🎉 恭喜完成環島！抵達 ${currentLoc.fullTitle}`
+            : `目前抵達：${currentLoc.fullTitle}`;
+      }
+
+      updateNextLandmarkPreview(totalKm);
+
+      const listEl = document.getElementById('runHistoryList');
+      if (enriched.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-10 px-4 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/50">
+            <div class="text-3xl mb-2">👟</div>
+            <div class="text-sm font-extrabold text-slate-700">尚未有跑步紀錄</div>
+            <p class="text-xs text-slate-500 mt-1">可至「記錄」手動輸入，或至「同步 App」從健康 / Strava 勾選帶入！</p>
+          </div>
+        `;
+        return;
+      }
+
+      const reversed = [...enriched].reverse();
+      listEl.innerHTML = reversed.map(item => {
+        const metricsChips = [];
+        if (item.durationMin) metricsChips.push(`<span>⏱️ ${formatDurationMin(item.durationMin)}</span>`);
+        if (item.pace) metricsChips.push(`<span class="text-emerald-700 font-bold">⚡ ${item.pace}/km</span>`);
+        if (item.calories) metricsChips.push(`<span class="text-orange-600">🔥 ${item.calories} kcal</span>`);
+        if (item.avgHr) metricsChips.push(`<span class="text-rose-600">❤️ ${item.avgHr} bpm</span>`);
+
+        return `
+        <div class="group p-3 rounded-2xl border border-slate-200/90 hover:border-emerald-400 bg-white hover:bg-emerald-50/20 shadow-sm transition cursor-pointer" onclick="focusOnRun('${item.id}')">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-7 h-7 rounded-full ${item.index === enriched.length ? 'bg-emerald-600' : 'bg-amber-500'} text-white text-xs font-black flex items-center justify-center shrink-0">
+                ${item.index}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">${escapeHtml(item.location.fullTitle)}</span>
+                  ${getSourceBadgeHtml(item.source)}
+                </div>
+                <div class="text-[11px] text-slate-400 font-medium flex items-center gap-2 mt-0.5">
+                  <span>📅 ${item.date}</span>
+                  <span>•</span>
+                  <span>完成 ${item.percent.toFixed(1)}%</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <div class="text-right">
+                <div class="text-xs sm:text-sm font-black text-emerald-600">+${item.km} km</div>
+                <div class="text-[10px] font-bold text-slate-400">累積 ${item.endKm} km</div>
+              </div>
+              <button type="button" title="刪除此筆紀錄" onclick="event.stopPropagation(); confirmDeleteRun('${item.id}', ${item.index})" class="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          ${metricsChips.length > 0 ? `
+            <div class="mt-2 pl-9 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 font-medium">
+              ${metricsChips.join('')}
+            </div>
+          ` : ''}
+
+          ${item.note ? `<div class="mt-2 pl-9 text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">💬 ${escapeHtml(item.note)}</div>` : ''}
+        </div>
+      `;
+      }).join('');
+    }
+
+    /**
+     * 計算前方 15~60 km 內的下一個海岸代表地標
+     */
+    function updateNextLandmarkPreview(currentKm) {
+      const nextTextEl = document.getElementById('nextLandmarkText');
+      if (currentKm >= state.routeTotalKm) {
+        nextTextEl.textContent = '🎉 已完成全線挑戰！可切換其他路線或重新出發';
+        return;
+      }
+
+      const lookAheadKm = Math.min(state.routeTotalKm, currentKm + 18);
+      const nextLoc = getLocationAtKm(lookAheadKm);
+      const distDiff = (lookAheadKm - currentKm).toFixed(1);
+      if (nextLoc) {
+        nextTextEl.textContent = `再跑約 ${distDiff} km 即可抵達「${nextLoc.fullTitle}」`;
+      }
+    }
+
+    /**
+     * 分段推進動畫核心引擎 (requestAnimationFrame + Turf.js)
+     */
+    function stopCurrentAnimation() {
+      if (state.animationFrameId) {
+        cancelAnimationFrame(state.animationFrameId);
+        state.animationFrameId = null;
+      }
+      state.isAnimating = false;
+      document.getElementById('liveAnimationHud').classList.add('hidden');
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function playSegmentAnimation(startKm, endKm, options = {}) {
+      stopCurrentAnimation();
+
+      const clampedStart = Math.max(0, Math.min(startKm, state.routeTotalKm));
+      const clampedEnd = Math.max(0, Math.min(endKm, state.routeTotalKm));
+      if (clampedEnd <= clampedStart) {
+        updateUI(true);
+        return;
+      }
+
+      state.isAnimating = true;
+      const hud = document.getElementById('liveAnimationHud');
+      const hudTitle = document.getElementById('hudTitle');
+      const hudLocation = document.getElementById('hudLocation');
+      const hudKm = document.getElementById('hudKm');
+      const hudSubtext = document.getElementById('hudSubtext');
+
+      hud.classList.remove('hidden');
+      hudTitle.textContent = options.title || '🏃 正在推進本次跑步軌跡...';
+
+      const segLatLngs = getSliceLatLngs(clampedStart, clampedEnd);
+      if (segLatLngs.length >= 2) {
+        const segBounds = L.latLngBounds(segLatLngs);
+        map.fitBounds(segBounds, { padding: [70, 70], maxZoom: 12 });
+      }
+
+      const baseDuration = options.durationMs || 2200;
+      const duration = Math.max(600, baseDuration / state.playbackSpeed);
+      const startTime = performance.now();
+      let lastTickStep = 0;
+
+      function step(now) {
+        const elapsed = now - startTime;
+        const rawProgress = Math.min(1, elapsed / duration);
+        const eased = easeInOutCubic(rawProgress);
+        const currentKm = clampedStart + (clampedEnd - clampedStart) * eased;
+
+        if (completedRouteLayer) {
+          completedRouteLayer.setLatLngs(getSliceLatLngs(0, currentKm));
+        }
+
+        const loc = getLocationAtKm(currentKm);
+        if (loc && runnerMarker) {
+          runnerMarker.setLatLng([loc.lat, loc.lng]);
+          map.panTo([loc.lat, loc.lng], { animate: false });
+          hudLocation.textContent = loc.fullTitle;
+        }
+
+        hudKm.textContent = `${currentKm.toFixed(1)} km`;
+        const pct = state.routeTotalKm > 0 ? ((currentKm / state.routeTotalKm) * 100).toFixed(1) : '0.0';
+        hudSubtext.textContent = `環島進度 ${pct}%`;
+
+        const stepBucket = Math.floor(rawProgress * 10);
+        if (stepBucket > lastTickStep) {
+          lastTickStep = stepBucket;
+          sfx.playStepTick(rawProgress);
+        }
+
+        if (rawProgress < 1) {
+          state.animationFrameId = requestAnimationFrame(step);
+        } else {
+          state.isAnimating = false;
+          state.animationFrameId = null;
+          sfx.playMilestoneChime();
+          const enriched = renderMapState(null, true);
+          const lastItem = enriched[enriched.length - 1];
+          if (lastItem && lastItem._marker && !options.suppressPopup) {
+            lastItem._marker.openPopup();
+          }
+          setTimeout(() => {
+            if (!state.isAnimating) hud.classList.add('hidden');
+          }, 1800);
+          if (typeof options.onComplete === 'function') {
+            options.onComplete();
+          }
+        }
+      }
+
+      state.animationFrameId = requestAnimationFrame(step);
+    }
+
+    /**
+     * 播放從第 1 次到最新一次的「全旅程縮時重播動畫」
+     */
+    function playFullJourneyReplay() {
+      const enriched = computeEnrichedRuns();
+      if (enriched.length === 0) {
+        showToast('請先新增至少一筆跑步紀錄再播放縮時動畫！', 'warning');
+        return;
+      }
+
+      stopCurrentAnimation();
+      const totalEndKm = enriched[enriched.length - 1].endKm;
+      const duration = Math.min(7000, Math.max(2500, enriched.length * 700));
+
+      milestoneMarkersGroup.clearLayers();
+
+      playSegmentAnimation(0, totalEndKm, {
+        title: `🎞️ 全旅程縮時重播（共 ${enriched.length} 次足跡）`,
+        durationMs: duration,
+        onComplete: () => {
+          showToast(`✨ 全旅程縮時重播完成！累積 ${totalEndKm} km`, 'success');
+        }
+      });
+    }
+
+    /**
+     * 互動事件處理：新增紀錄、刪除紀錄、聚焦標記、切換分頁
+     */
+    function refreshAutoPacePreview() {
+      const km = parseFloat(document.getElementById('runKmInput').value);
+      const mins = parseFloat(document.getElementById('runDurationMinInput').value) || 0;
+      const secs = parseFloat(document.getElementById('runDurationSecInput').value) || 0;
+      const totalMin = mins + secs / 60;
+      const paceStr = calculatePaceString(km, totalMin);
+      document.getElementById('autoPacePreview').textContent = paceStr ? `配速：${paceStr}/km` : `配速：--'--"/km`;
+    }
+
+    ['runKmInput', 'runDurationMinInput', 'runDurationSecInput'].forEach(id => {
+      document.getElementById(id).addEventListener('input', refreshAutoPacePreview);
+    });
+
+    document.getElementById('addRunForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const dateVal = document.getElementById('runDateInput').value;
+      const kmVal = parseFloat(document.getElementById('runKmInput').value);
+      const durMin = parseFloat(document.getElementById('runDurationMinInput').value) || 0;
+      const durSec = parseFloat(document.getElementById('runDurationSecInput').value) || 0;
+      const caloriesVal = parseInt(document.getElementById('runCaloriesInput').value, 10) || 0;
+      const avgHrVal = parseInt(document.getElementById('runAvgHrInput').value, 10) || 0;
+      const noteVal = document.getElementById('runNoteInput').value.trim();
+
+      if (!dateVal || isNaN(kmVal) || kmVal <= 0) {
+        showToast('請輸入有效的跑步距離（大於 0 公里）', 'warning');
+        return;
+      }
+
+      const totalDurationMin = Number((durMin + durSec / 60).toFixed(2));
+      const paceStr = calculatePaceString(kmVal, totalDurationMin);
+
+      const prevEnriched = computeEnrichedRuns();
+      const prevKm = prevEnriched.length > 0 ? prevEnriched[prevEnriched.length - 1].endKm : 0;
+
+      const newRun = {
+        id: 'run-' + Date.now(),
+        source: 'manual',
+        date: dateVal,
+        km: Number(kmVal.toFixed(2)),
+        durationMin: totalDurationMin > 0 ? totalDurationMin : null,
+        pace: paceStr || null,
+        calories: caloriesVal > 0 ? caloriesVal : null,
+        avgHr: avgHrVal > 0 ? avgHrVal : null,
+        note: noteVal
+      };
+
+      state.runs.push(newRun);
+      const newTotalKm = Number((prevKm + newRun.km).toFixed(2));
+      const newLoc = getLocationAtKm(newTotalKm);
+
+      document.getElementById('runKmInput').value = '';
+      document.getElementById('runDurationMinInput').value = '';
+      document.getElementById('runDurationSecInput').value = '';
+      document.getElementById('runCaloriesInput').value = '';
+      document.getElementById('runAvgHrInput').value = '';
+      document.getElementById('runNoteInput').value = '';
+      refreshAutoPacePreview();
+
+      updateUI(true);
+      showToast(`🎉 新增 ${newRun.km} km！抵達「${newLoc ? newLoc.fullTitle : ''}」`, 'success');
+
+      playSegmentAnimation(prevKm, newTotalKm, {
+        title: `🏃 第 ${state.runs.length} 次跑步推進 (+${newRun.km} km)`,
+        durationMs: 2200
+      });
+    });
+
+    document.querySelectorAll('.quick-km-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById('runKmInput').value = btn.dataset.quickKm;
+        refreshAutoPacePreview();
+      });
+    });
+
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.playbackSpeed = Number(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => {
+          b.className = 'speed-btn px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-bold';
+        });
+        btn.className = 'speed-btn px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold';
+      });
+    });
+
+    document.getElementById('replayLastBtn').addEventListener('click', () => {
+      const enriched = computeEnrichedRuns();
+      if (enriched.length === 0) {
+        showToast('目前尚無跑步紀錄可重播', 'warning');
+        return;
+      }
+      const last = enriched[enriched.length - 1];
+      playSegmentAnimation(last.startKm, last.endKm, {
+        title: `▶️ 重播第 ${last.index} 次跑步 (+${last.km} km)`,
+        durationMs: 2000
+      });
+    });
+
+    document.getElementById('replayAllBtn').addEventListener('click', playFullJourneyReplay);
+
+    window.focusOnRun = function(runId) {
+      stopCurrentAnimation();
+      const enriched = renderMapState(null, true);
+      const target = enriched.find(r => r.id === runId);
+      if (target && target.location) {
+        map.flyTo([target.location.lat, target.location.lng], 12, { duration: 1.1 });
+        if (target._marker) {
+          setTimeout(() => target._marker.openPopup(), 400);
+        }
+      }
+    };
+
+    window.confirmDeleteRun = function(runId, runIndex) {
+      openConfirmModal(
+        `刪除第 ${runIndex} 次跑步紀錄？`,
+        '刪除後，後續跑步的累積里程與落點位置將會自動重新計算。',
+        () => {
+          stopCurrentAnimation();
+          state.runs = state.runs.filter(r => r.id !== runId);
+          updateUI(true);
+          showToast('已刪除該筆紀錄並重新計算落點', 'info');
+        }
+      );
+    };
+
+    document.getElementById('clearAllRunsBtn').addEventListener('click', () => {
+      openConfirmModal(
+        '確定要清空所有跑步紀錄嗎？',
+        '所有足跡將會歸零，讓您從 0 km 重新開始挑戰。（建議先匯出 JSON 備份）',
+        () => {
+          stopCurrentAnimation();
+          state.runs = [];
+          updateUI(false);
+          showToast('已清空紀錄，隨時從 0 km 重新出發！', 'info');
+        }
+      );
+    });
+
+    function switchTab(targetTab) {
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.className = 'tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition flex items-center justify-center gap-1 relative';
+      });
+      const activeBtn = document.querySelector(`.tab-btn[data-tab="${targetTab}"]`);
+      if (activeBtn) {
+        activeBtn.className = 'tab-btn py-2.5 px-1 rounded-t-xl border-b-2 border-emerald-600 text-emerald-700 bg-white transition flex items-center justify-center gap-1 relative';
+      }
+
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(`tab-${targetTab}`).classList.remove('hidden');
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.getElementById('quickSyncHeaderBtn').addEventListener('click', () => {
+      switchTab('sync');
+    });
+
+    /**
+     * Apple 健康 / Apple 健身 / Strava 同步與勾選器引擎
+     */
+    document.querySelectorAll('.sync-provider-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const provider = btn.dataset.syncProvider;
+        state.activeSyncProvider = provider;
+
+        document.querySelectorAll('.sync-provider-btn').forEach(b => {
+          b.className = 'sync-provider-btn p-2.5 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 text-center transition';
+        });
+
+        if (provider === 'apple_health') {
+          btn.className = 'sync-provider-btn p-2.5 rounded-2xl border-2 border-rose-500 bg-rose-50/60 text-center transition';
+          document.getElementById('provider-panel-apple').classList.remove('hidden');
+          document.getElementById('provider-panel-strava').classList.add('hidden');
+          document.getElementById('appleProviderIcon').textContent = '🍎';
+          document.getElementById('appleProviderTitle').textContent = '連結 iPhone「健康 (Health)」跑步數據';
+        } else if (provider === 'apple_fitness') {
+          btn.className = 'sync-provider-btn p-2.5 rounded-2xl border-2 border-lime-500 bg-lime-50/60 text-center transition';
+          document.getElementById('provider-panel-apple').classList.remove('hidden');
+          document.getElementById('provider-panel-strava').classList.add('hidden');
+          document.getElementById('appleProviderIcon').textContent = '⌚';
+          document.getElementById('appleProviderTitle').textContent = '連結 Apple Watch「健身 (Fitness)」體能訓練';
+        } else {
+          btn.className = 'sync-provider-btn p-2.5 rounded-2xl border-2 border-orange-500 bg-orange-50/60 text-center transition';
+          document.getElementById('provider-panel-apple').classList.add('hidden');
+          document.getElementById('provider-panel-strava').classList.remove('hidden');
+        }
+      });
+    });
+
+    function loadWorkoutsIntoStager(workouts, sourceLabel) {
+      const existingFingerprints = new Set(
+        state.runs.map(r => `${r.date}_${Number(r.km).toFixed(2)}`)
+      );
+
+      state.stagedWorkouts = workouts.map((w, idx) => {
+        const km = Number(Number(w.km).toFixed(2));
+        const durationMin = w.durationMin ? Number(Number(w.durationMin).toFixed(2)) : null;
+        const pace = w.pace || calculatePaceString(km, durationMin);
+        const fingerprint = `${w.date}_${km.toFixed(2)}`;
+        const alreadyImported = existingFingerprints.has(fingerprint);
+
+        return {
+          tempId: `stage-${Date.now()}-${idx}`,
+          externalId: w.externalId || fingerprint,
+          source: w.source || state.activeSyncProvider,
+          date: w.date,
+          title: w.title || '戶外跑步紀錄',
+          km,
+          durationMin,
+          pace,
+          calories: w.calories ? Math.round(w.calories) : null,
+          avgHr: w.avgHr ? Math.round(w.avgHr) : null,
+          alreadyImported,
+          checked: !alreadyImported
+        };
+      });
+
+      renderStagedWorkouts();
+      showToast(`📲 已從 ${sourceLabel} 讀取 ${state.stagedWorkouts.length} 筆跑步紀錄，請勾選要帶入的項目！`, 'success');
+    }
+
+    function renderStagedWorkouts() {
+      const container = document.getElementById('stagedWorkoutsContainer');
+      const actionBar = document.getElementById('stagedImportActionBar');
+      const badge = document.getElementById('syncStagingBadge');
+
+      if (state.stagedWorkouts.length === 0) {
+        badge.classList.add('hidden');
+        actionBar.classList.add('hidden');
+        return;
+      }
+
+      badge.textContent = state.stagedWorkouts.length;
+      badge.classList.remove('hidden');
+      actionBar.classList.remove('hidden');
+
+      container.innerHTML = state.stagedWorkouts.map(item => `
+        <label class="flex items-start gap-2.5 p-2.5 rounded-xl border ${item.checked ? 'border-emerald-500 bg-emerald-50/40' : 'border-slate-200 bg-white'} hover:border-emerald-400 transition cursor-pointer">
+          <input type="checkbox" data-stage-id="${item.tempId}" ${item.checked ? 'checked' : ''} class="stage-checkbox mt-1 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 accent-emerald-600" />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 min-w-0">
+                ${getSourceBadgeHtml(item.source)}
+                <span class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(item.title)}</span>
+              </div>
+              <span class="text-xs font-black text-emerald-600 shrink-0">+${item.km} km</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 mt-1">
+              <span>📅 ${item.date}</span>
+              ${item.durationMin ? `<span>⏱️ ${formatDurationMin(item.durationMin)}</span>` : ''}
+              ${item.pace ? `<span>⚡ ${item.pace}/km</span>` : ''}
+              ${item.calories ? `<span>🔥 ${item.calories} kcal</span>` : ''}
+              ${item.avgHr ? `<span>❤️ ${item.avgHr} bpm</span>` : ''}
+              ${item.alreadyImported ? `<span class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">已匯入過</span>` : ''}
+            </div>
+          </div>
+        </label>
+      `).join('');
+
+      container.querySelectorAll('.stage-checkbox').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const target = state.stagedWorkouts.find(w => w.tempId === cb.dataset.stageId);
+          if (target) target.checked = cb.checked;
+          renderStagedWorkouts();
+        });
+      });
+
+      const checkedItems = state.stagedWorkouts.filter(w => w.checked);
+      const totalCheckedKm = checkedItems.reduce((sum, w) => sum + w.km, 0);
+      const importBtn = document.getElementById('importCheckedRunsBtn');
+      const importLabel = document.getElementById('importCheckedBtnLabel');
+
+      importLabel.textContent = `帶入已勾選的 ${checkedItems.length} 筆數據 (${totalCheckedKm.toFixed(1)} km)`;
+      importBtn.disabled = checkedItems.length === 0;
+      importBtn.classList.toggle('opacity-50', checkedItems.length === 0);
+    }
+
+    document.getElementById('selectAllStagedBtn').addEventListener('click', () => {
+      state.stagedWorkouts.forEach(w => { w.checked = true; });
+      renderStagedWorkouts();
+    });
+
+    document.getElementById('deselectAllStagedBtn').addEventListener('click', () => {
+      state.stagedWorkouts.forEach(w => { w.checked = false; });
+      renderStagedWorkouts();
+    });
+
+    document.getElementById('importCheckedRunsBtn').addEventListener('click', () => {
+      const selected = state.stagedWorkouts.filter(w => w.checked);
+      if (selected.length === 0) {
+        showToast('請至少勾選一筆要帶入的跑步數據', 'warning');
+        return;
+      }
+
+      const sorted = [...selected].sort((a, b) => a.date.localeCompare(b.date));
+      const prevEnriched = computeEnrichedRuns();
+      const prevKm = prevEnriched.length > 0 ? prevEnriched[prevEnriched.length - 1].endKm : 0;
+
+      let addedKmTotal = 0;
+      sorted.forEach((w, idx) => {
+        addedKmTotal += w.km;
+        state.runs.push({
+          id: `run-${Date.now()}-${idx}`,
+          source: w.source,
+          date: w.date,
+          km: w.km,
+          durationMin: w.durationMin,
+          pace: w.pace,
+          calories: w.calories,
+          avgHr: w.avgHr,
+          note: w.title
+        });
+      });
+
+      const newTotalKm = Number((prevKm + addedKmTotal).toFixed(2));
+      state.stagedWorkouts = [];
+      renderStagedWorkouts();
+      updateUI(true);
+      switchTab('add');
+
+      showToast(`🚀 成功帶入 ${sorted.length} 筆跑步數據（共 +${addedKmTotal.toFixed(1)} km）！`, 'success');
+      playSegmentAnimation(prevKm, newTotalKm, {
+        title: `📲 同步帶入 ${sorted.length} 筆數據推進 (+${addedKmTotal.toFixed(1)} km)`,
+        durationMs: 2600
+      });
+    });
+
+    document.getElementById('demoFetchAppleBtn').addEventListener('click', () => {
+      const isFitness = state.activeSyncProvider === 'apple_fitness';
+      const src = isFitness ? 'apple_fitness' : 'apple_health';
+      const label = isFitness ? 'Apple 健身' : 'Apple 健康';
+
+      const sampleWorkouts = [
+        { source: src, date: '2026-12-01', title: '羅東運動公園晨跑', km: 6.4, durationMin: 35.2, calories: 410, avgHr: 149 },
+        { source: src, date: '2026-12-02', title: '冬山河親水公園配速跑', km: 10.5, durationMin: 54.8, calories: 665, avgHr: 158 },
+        { source: src, date: '2026-12-02', title: '晚間輕鬆恢復跑', km: 4.2, durationMin: 25.0, calories: 255, avgHr: 136 }
+      ];
+      loadWorkoutsIntoStager(sampleWorkouts, label);
+    });
+
+    document.getElementById('demoFetchStravaBtn').addEventListener('click', () => {
+      const sampleStrava = [
+        { source: 'strava', date: '2026-12-01', title: 'Morning Coastal Tempo Run', km: 12.0, durationMin: 61.5, calories: 760, avgHr: 161 },
+        { source: 'strava', date: '2026-12-02', title: 'Evening Recovery Jog', km: 5.5, durationMin: 32.0, calories: 335, avgHr: 141 }
+      ];
+      loadWorkoutsIntoStager(sampleStrava, 'Strava');
+    });
+
+    document.getElementById('connectStravaBtn').addEventListener('click', async () => {
+      const clientId = document.getElementById('stravaClientIdInput').value.trim();
+      const clientSecret = document.getElementById('stravaClientSecretInput').value.trim();
+      const accessToken = document.getElementById('stravaAccessTokenInput').value.trim();
+
+      state.stravaConfig = { clientId, clientSecret, accessToken };
+      savePersistedState();
+
+      if (accessToken) {
+        await fetchStravaActivitiesWithToken(accessToken);
+        return;
+      }
+
+      if (!clientId || !clientSecret) {
+        showToast('請輸入 Strava Client ID 與 Secret，或直接貼上 Access Token', 'warning');
+        return;
+      }
+
+      const redirectUri = encodeURIComponent(window.location.origin + window.location.pathname);
+      const authUrl = `https://www.strava.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&response_type=code&redirect_uri=${redirectUri}&approval_prompt=auto&scope=activity:read_all`;
+      window.location.href = authUrl;
+    });
+
+    async function fetchStravaActivitiesWithToken(token) {
+      try {
+        showToast('🟠 正在連線 Strava 讀取您的跑步活動...', 'info');
+        const res = await fetch('https://www.strava.com/api/v3/athlete/activities?per_page=25', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          throw new Error(`Strava API 回應狀態 ${res.status}`);
+        }
+        const activities = await res.json();
+        const runsOnly = activities
+          .filter(act => act.type === 'Run' || act.sport_type === 'Run')
+          .map(act => ({
+            externalId: String(act.id),
+            source: 'strava',
+            date: (act.start_date_local || act.start_date || '').slice(0, 10),
+            title: act.name || 'Strava 跑步紀錄',
+            km: Number(((act.distance || 0) / 1000).toFixed(2)),
+            durationMin: Number(((act.moving_time || 0) / 60).toFixed(2)),
+            calories: act.kilojoules ? Math.round(act.kilojoules * 0.239) : null,
+            avgHr: act.average_heartrate ? Math.round(act.average_heartrate) : null
+          }))
+          .filter(r => r.km > 0);
+
+        if (runsOnly.length === 0) {
+          showToast('在您的 Strava 近期活動中找不到跑步紀錄', 'warning');
+          return;
+        }
+        loadWorkoutsIntoStager(runsOnly, 'Strava 帳號');
+      } catch (err) {
+        console.error(err);
+        showToast('Strava 連線失敗，請確認 Token 是否有效或未過期', 'warning');
+      }
+    }
+
+    document.getElementById('copyShortcutUrlBtn').addEventListener('click', () => {
+      const input = document.getElementById('shortcutCallbackUrlInput');
+      input.select();
+      document.execCommand('copy');
+      showToast('📋 已複製 iOS 捷徑接收網址！', 'success');
+    });
+
+    function parseDelimitedTextRuns(rawText, source = 'apple_health') {
+      const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const parsed = [];
+      for (const line of lines) {
+        const parts = line.split(/[,，\t]+/).map(p => p.trim());
+        if (parts.length < 2) continue;
+        const dateMatch = parts[0].match(/\d{4}-\d{2}-\d{2}/);
+        const date = dateMatch ? dateMatch[0] : new Date().toISOString().slice(0, 10);
+        const km = parseFloat(parts[1]);
+        if (isNaN(km) || km <= 0) continue;
+
+        let durationMin = null;
+        if (parts[2]) {
+          if (parts[2].includes(':')) {
+            const [m, s] = parts[2].split(':').map(Number);
+            durationMin = (m || 0) + (s || 0) / 60;
+          } else {
+            durationMin = parseFloat(parts[2]) || null;
+          }
+        }
+        const calories = parts[3] ? parseInt(parts[3], 10) || null : null;
+        const avgHr = parts[4] ? parseInt(parts[4], 10) || null : null;
+        parsed.push({
+          source,
+          date,
+          title: parts[5] || 'iPhone 健康跑步紀錄',
+          km,
+          durationMin,
+          calories,
+          avgHr
+        });
+      }
+      return parsed;
+    }
+
+    document.getElementById('parsePastedRunsBtn').addEventListener('click', () => {
+      const text = document.getElementById('pasteShortcutTextInput').value.trim();
+      if (!text) {
+        showToast('請先貼上跑步數據內容', 'warning');
+        return;
+      }
+      const parsed = parseDelimitedTextRuns(text, state.activeSyncProvider);
+      if (parsed.length === 0) {
+        showToast('無法辨識格式，請確認每行包含「日期, 公里數」', 'warning');
+        return;
+      }
+      loadWorkoutsIntoStager(parsed, 'iOS 捷徑文字');
+    });
+
+    document.getElementById('healthFileImportInput').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files.length === 0) return;
+
+      const collected = [];
+      for (const file of files) {
+        try {
+          const text = await file.text();
+          const lower = file.name.toLowerCase();
+
+          if (lower.endsWith('.xml')) {
+            const workoutRegex = /<Workout\b[^>]*workoutActivityType="HKWorkoutActivityTypeRunning"[^>]*>/g;
+            const matches = text.match(workoutRegex) || [];
+            matches.slice(-40).forEach((tag, i) => {
+              const distMatch = tag.match(/totalDistance="([\d.]+)"/);
+              const unitMatch = tag.match(/totalDistanceUnit="([^"]+)"/);
+              const durMatch = tag.match(/duration="([\d.]+)"/);
+              const calMatch = tag.match(/totalEnergyBurned="([\d.]+)"/);
+              const startMatch = tag.match(/startDate="(\d{4}-\d{2}-\d{2})/);
+
+              if (distMatch) {
+                let km = parseFloat(distMatch[1]);
+                if (unitMatch && unitMatch[1].toLowerCase() === 'mi') km *= 1.60934;
+                if (unitMatch && unitMatch[1].toLowerCase() === 'm') km /= 1000;
+                if (km > 0) {
+                  collected.push({
+                    source: 'apple_health',
+                    date: startMatch ? startMatch[1] : new Date().toISOString().slice(0, 10),
+                    title: `Apple 健康跑步 #${i + 1}`,
+                    km: Number(km.toFixed(2)),
+                    durationMin: durMatch ? Number(parseFloat(durMatch[1]).toFixed(2)) : null,
+                    calories: calMatch ? Math.round(parseFloat(calMatch[1])) : null
+                  });
+                }
+              }
+            });
+          } else if (lower.endsWith('.json')) {
+            const json = JSON.parse(text);
+            const list = Array.isArray(json) ? json : (json.data?.workouts || json.workouts || json.runs || []);
+            list.forEach((w, i) => {
+              const km = parseFloat(w.km || w.distance_km || (w.distance ? w.distance / 1000 : 0));
+              if (km > 0) {
+                collected.push({
+                  source: state.activeSyncProvider,
+                  date: (w.date || w.start || new Date().toISOString()).slice(0, 10),
+                  title: w.title || w.name || `健康跑步紀錄 #${i + 1}`,
+                  km: Number(km.toFixed(2)),
+                  durationMin: w.durationMin || (w.duration ? w.duration / 60 : null),
+                  calories: w.calories || w.activeEnergy || null,
+                  avgHr: w.avgHr || w.heartRate || null
+                });
+              }
+            });
+          } else if (lower.endsWith('.gpx')) {
+            const parser = new DOMParser();
+            const xml = parser.parseFromString(text, 'application/xml');
+            const pts = Array.from(xml.querySelectorAll('trkpt')).map(pt => [
+              parseFloat(pt.getAttribute('lon')),
+              parseFloat(pt.getAttribute('lat'))
+            ]).filter(c => !isNaN(c[0]) && !isNaN(c[1]));
+            if (pts.length >= 2) {
+              const gpxKm = turf.length(turf.lineString(pts), { units: 'kilometers' });
+              const timeNode = xml.querySelector('metadata time, trkpt time');
+              const dateStr = timeNode ? timeNode.textContent.slice(0, 10) : new Date().toISOString().slice(0, 10);
+              collected.push({
+                source: 'apple_fitness',
+                date: dateStr,
+                title: file.name.replace(/\.gpx$/i, ''),
+                km: Number(gpxKm.toFixed(2))
+              });
+            }
+          } else {
+            collected.push(...parseDelimitedTextRuns(text, state.activeSyncProvider));
+          }
+        } catch (err) {
+          console.warn('解析匯入檔案失敗:', file.name, err);
+        }
+      }
+
+      e.target.value = '';
+      if (collected.length === 0) {
+        showToast('檔案中未找到有效的跑步紀錄，請確認格式', 'warning');
+        return;
+      }
+      loadWorkoutsIntoStager(collected, '匯入檔案');
+    });
+
+    async function handleIncomingUrlSync() {
+      const params = new URLSearchParams(window.location.search);
+
+      const shortcutData = params.get('shortcut_sync');
+      if (shortcutData) {
+        try {
+          let parsed = [];
+          if (shortcutData.trim().startsWith('[') || shortcutData.trim().startsWith('{')) {
+            const json = JSON.parse(shortcutData);
+            const arr = Array.isArray(json) ? json : [json];
+            parsed = arr.map(w => ({
+              source: w.source || 'apple_health',
+              date: (w.date || new Date().toISOString()).slice(0, 10),
+              title: w.title || 'iPhone 健康跑步',
+              km: parseFloat(w.km || w.distance || 0),
+              durationMin: parseFloat(w.durationMin || w.duration || 0) || null,
+              calories: parseInt(w.calories || 0, 10) || null,
+              avgHr: parseInt(w.avgHr || 0, 10) || null
+            })).filter(r => r.km > 0);
+          } else {
+            parsed = parseDelimitedTextRuns(shortcutData, 'apple_health');
+          }
+
+          if (parsed.length > 0) {
+            switchTab('sync');
+            loadWorkoutsIntoStager(parsed, 'iPhone 捷徑');
+          }
+        } catch (err) {
+          console.warn('解析捷徑 URL 參數失敗:', err);
+        }
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+
+      const stravaCode = params.get('code');
+      if (stravaCode && state.stravaConfig.clientId && state.stravaConfig.clientSecret) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        try {
+          const tokenRes = await fetch('https://www.strava.com/oauth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              client_id: state.stravaConfig.clientId,
+              client_secret: state.stravaConfig.clientSecret,
+              code: stravaCode,
+              grant_type: 'authorization_code'
+            })
+          });
+          const tokenData = await tokenRes.json();
+          if (tokenData.access_token) {
+            state.stravaConfig.accessToken = tokenData.access_token;
+            document.getElementById('stravaAccessTokenInput').value = tokenData.access_token;
+            savePersistedState();
+            switchTab('sync');
+            await fetchStravaActivitiesWithToken(tokenData.access_token);
+          }
+        } catch (err) {
+          showToast('Strava 授權交換 Token 失敗，請改用貼上 Access Token 方式', 'warning');
+        }
+      }
+    }
+
+    /**
+     * 路線切換、自訂起跑城市與 GPX / GeoJSON 上傳
+     */
+    document.querySelectorAll('.route-select-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const routeId = btn.dataset.routeId;
+        if (!routeId) return;
+        stopCurrentAnimation();
+        state.routeId = routeId;
+
+        document.querySelectorAll('.route-select-btn').forEach(b => {
+          b.className = 'route-select-btn w-full text-left p-3 rounded-xl border border-slate-200 hover:border-emerald-300 bg-white transition';
+        });
+        btn.className = 'route-select-btn w-full text-left p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/50 transition';
+
+        const startCityWrapper = document.getElementById('startCityWrapper');
+        if (routeId === 'taiwan-coast') {
+          startCityWrapper.classList.remove('hidden');
+        } else {
+          startCityWrapper.classList.add('hidden');
+        }
+
+        buildActiveRoute();
+        updateUI(false);
+        showToast(`已切換路線：${state.routeName}`, 'success');
+      });
+    });
+
+    document.getElementById('startCitySelect').addEventListener('change', (e) => {
+      stopCurrentAnimation();
+      state.startNodeIndex = Number(e.target.value) || 0;
+      buildActiveRoute();
+      updateUI(false);
+      const startLoc = getLocationAtKm(0);
+      showToast(`🚩 起跑點已設定為：${startLoc ? startLoc.fullTitle : ''}`, 'success');
+    });
+
+    document.getElementById('customRouteFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        let extractedCoords = [];
+
+        if (file.name.toLowerCase().endsWith('.gpx')) {
+          const parser = new DOMParser();
+          const xml = parser.parseFromString(text, 'application/xml');
+          const pts = xml.querySelectorAll('trkpt, rtept');
+          pts.forEach(pt => {
+            const lat = parseFloat(pt.getAttribute('lat'));
+            const lon = parseFloat(pt.getAttribute('lon'));
+            if (!isNaN(lat) && !isNaN(lon)) {
+              extractedCoords.push([lon, lat]);
+            }
+          });
+        } else {
+          const json = JSON.parse(text);
+          if (json.type === 'FeatureCollection' && json.features?.length) {
+            const feat = json.features.find(f => f.geometry?.type === 'LineString' || f.geometry?.type === 'MultiLineString');
+            if (feat) {
+              extractedCoords = feat.geometry.type === 'LineString'
+                ? feat.geometry.coordinates
+                : feat.geometry.coordinates.flat();
+            }
+          } else if (json.type === 'Feature' && json.geometry) {
+            extractedCoords = json.geometry.type === 'LineString'
+              ? json.geometry.coordinates
+              : json.geometry.coordinates.flat();
+          } else if (json.type === 'LineString') {
+            extractedCoords = json.coordinates;
+          }
+        }
+
+        if (extractedCoords.length < 2) {
+          showToast('無法從檔案中解析出有效路線座標，請確認格式', 'warning');
+          return;
+        }
+
+        let line = turf.lineString(extractedCoords);
+        if (extractedCoords.length > 2500) {
+          line = turf.simplify(line, { tolerance: 0.0005, highQuality: false });
+        }
+
+        state.routeId = 'custom';
+        state.routeName = file.name.replace(/\.(gpx|geojson|json)$/i, '');
+        state.customNodes = line.geometry.coordinates.map(c => [c[0], c[1], null, null]);
+        document.getElementById('startCityWrapper').classList.add('hidden');
+
+        buildActiveRoute();
+        updateUI(false);
+        showToast(`🗺️ 已載入自訂路線「${state.routeName}」(全長 ${state.routeTotalKm.toFixed(1)} km)`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('讀取路線檔案時發生錯誤，請確認檔案未損毀', 'warning');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    /**
+     * JSON 備份匯出與匯入
+     */
+    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+      const payload = {
+        app: 'TaiwanVirtualIslandRun',
+        exportedAt: new Date().toISOString(),
+        routeId: state.routeId,
+        startNodeIndex: state.startNodeIndex,
+        runs: state.runs
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `taiwan-run-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('⬇️ 已下載跑步紀錄備份檔 (.json)', 'success');
+    });
+
+    document.getElementById('importJsonInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        if (!Array.isArray(data.runs)) {
+          showToast('備份檔格式不正確', 'warning');
+          return;
+        }
+        stopCurrentAnimation();
+        state.runs = data.runs;
+        if (typeof data.startNodeIndex === 'number') {
+          state.startNodeIndex = data.startNodeIndex;
+          document.getElementById('startCitySelect').value = String(data.startNodeIndex);
+        }
+        buildActiveRoute();
+        updateUI(false);
+        showToast(`⬆️ 成功匯入 ${state.runs.length} 筆跑步足跡！`, 'success');
+      } catch (err) {
+        showToast('匯入 JSON 失敗，請確認檔案格式', 'warning');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    /**
+     * 地圖樣式切換、定位按鈕與 Modal 互動
+     */
+    document.querySelectorAll('.map-style-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const style = btn.dataset.mapStyle;
+        if (state.mapStyle === style) return;
+        state.mapStyle = style;
+
+        map.removeLayer(currentTileLayer);
+        currentTileLayer = TILE_LAYERS[style].addTo(map);
+
+        document.querySelectorAll('.map-style-btn').forEach(b => {
+          b.className = 'map-style-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition';
+        });
+        btn.className = 'map-style-btn px-2.5 py-1.5 rounded-lg bg-slate-900 text-white transition';
+
+        renderMapState(null, true);
+      });
+    });
+
+    document.getElementById('centerRunnerBtn').addEventListener('click', () => {
+      if (runnerMarker) {
+        map.flyTo(runnerMarker.getLatLng(), 12, { duration: 0.9 });
+      }
+    });
+
+    document.getElementById('fitRouteBtn').addEventListener('click', () => {
+      if (baseRouteLayer) {
+        map.fitBounds(baseRouteLayer.getBounds(), { padding: [36, 36] });
+      }
+    });
+
+    document.getElementById('soundToggleBtn').addEventListener('click', () => {
+      sfx.enabled = !sfx.enabled;
+      document.getElementById('soundOnIcon').classList.toggle('hidden', !sfx.enabled);
+      document.getElementById('soundOffIcon').classList.toggle('hidden', sfx.enabled);
+      showToast(sfx.enabled ? '🔊 已開啟推進音效' : '🔇 已靜音', 'info');
+    });
+
+    const pwaModal = document.getElementById('pwaModal');
+    document.getElementById('pwaGuideBtn').addEventListener('click', () => pwaModal.classList.remove('hidden'));
+    document.getElementById('closePwaModalBtn').addEventListener('click', () => pwaModal.classList.add('hidden'));
+    document.getElementById('confirmPwaModalBtn').addEventListener('click', () => pwaModal.classList.add('hidden'));
+
+    let pendingConfirmCallback = null;
+    const confirmModal = document.getElementById('confirmModal');
+    function openConfirmModal(title, message, onConfirm) {
+      document.getElementById('confirmModalTitle').textContent = title;
+      document.getElementById('confirmModalMessage').textContent = message;
+      pendingConfirmCallback = onConfirm;
+      confirmModal.classList.remove('hidden');
+    }
+    document.getElementById('confirmCancelBtn').addEventListener('click', () => {
+      confirmModal.classList.add('hidden');
+      pendingConfirmCallback = null;
+    });
+    document.getElementById('confirmOkBtn').addEventListener('click', () => {
+      confirmModal.classList.add('hidden');
+      if (typeof pendingConfirmCallback === 'function') pendingConfirmCallback();
+      pendingConfirmCallback = null;
+    });
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      const bgMap = {
+        success: 'bg-slate-900/95 border-emerald-500/60 text-white',
+        warning: 'bg-amber-950/95 border-amber-400/60 text-amber-100',
+        info: 'bg-slate-900/95 border-slate-700 text-slate-100'
+      };
+      el.className = `px-4 py-2.5 rounded-xl border shadow-xl backdrop-blur-md text-xs sm:text-sm font-bold text-center transition-all duration-300 transform translate-y-0 opacity-100 ${bgMap[type] || bgMap.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    /**
+     * 應用程式啟動初始化
+     */
+    window.addEventListener('load', () => {
+      buildActiveRoute();
+      updateUI(false);
+      handleIncomingUrlSync();
+    });
+  </script>
+</body>
+</html>
